@@ -1,0 +1,16 @@
+# ── 3. Service: WEB 파드에 접근하는 내부 주소 ─────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: petclinic
+
+spec:
+  type: ClusterIP                      # 클러스터 내부에서 사용할 Service 주소 제공
+  selector:
+    app: web                           # app: web 라벨을 가진 파드를 대상으로 선택
+
+  ports:
+    - name: http
+      port: 80                         # 호출자나 HTTPRoute가 참조하는 Service 포트
+      targetPort: http                 # 파드의 이름 있는 http 포트, 즉 컨테이너 8080으로 연결

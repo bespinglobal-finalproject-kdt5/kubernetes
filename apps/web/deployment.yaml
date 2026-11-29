@@ -1,0 +1,98 @@
+# ── 2. Deployment: WEB 파드 실행과 업데이트 ──────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: petclinic
+
+spec:
+  revisionHistoryLimit: 3          # 롤백에 사용할 이전 ReplicaSet을 최대 3개 보관
+
+  strategy:
+    type: RollingUpdate            # 업데이트할 때 기존 파드를 새 파드로 점진 교체
+    rollingUpdate:
+      maxUnavailable: 0            # 배포 과정에서 가용 파드를 목표 수 아래로 줄이지 않음
+      maxSurge: 1                  # 업데이트 중 목표 수보다 새 파드를 1개 더 생성할 수 있음
+                                   # 현재 복제 수 2개 기준으로 세 번째 파드를 띄울 여유가 필요
+
+  selector:
+    matchLabels:
+      app: web                     # 이 Deployment가 관리할 파드를 식별
+
+  template:
+    metadata:
+      labels:
+        app: web                   # Deployment, Service, 분산 설정이 공통으로 사용하는 라벨
+
+    spec:
+      # 정적 파일을 제공하는 Nginx에 Kubernetes API용 토큰을 자동 주입하지 않음.
+      automountServiceAccountToken: false
+
+      imagePullSecrets:
+        - name: ghcr-pull           # 비공개 GHCR 이미지 다운로드에 사용하는 Secret
+                                   # 같은 petclinic 네임스페이스에 있어야 함
+
+      terminationGracePeriodSeconds: 30  # 컨테이너가 정상 종료할 수 있도록 최대 30초 유예
+
+      # 같은 앱의 복제본을 서로 다른 워커 노드와 AZ에 배치하도록 유도.
+      # ScheduleAnyway이므로 배치 조건을 만족하기 어려울 때 한곳에 모일 수도 있음.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname   # 노드별 WEB 파드 수가 고르도록 유도
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: web
+
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: topology.kubernetes.io/zone  # AZ별 WEB 파드 수가 고르도록 유도
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: web
+          matchLabelKeys:
+            - pod-template-hash
+
+      containers:
+        - name: web
+          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-web:v1
+          imagePullPolicy: IfNotPresent  # 해당 이미지가 노드에 없을 때 가져옴
+                                         # v1 태그를 덮어쓰면 노드의 기존 이미지가 사용될 수 있음
+
+          ports:
+            - name: http                # Service와 Probe가 참조하는 포트 이름
+              containerPort: 8080       # Nginx의 listen 8080과 맞춤
+
+          resources:
+            requests:
+              cpu: 100m                 # 배치 기준 0.1 vCPU. CPU 사용률 기반 HPA를 쓰면 분모가 됨
+              memory: 128Mi             # 노드에서 파드를 배치할 때 사용하는 메모리 기준
+            limits:
+              cpu: 500m                 # CPU 사용 상한 0.5 vCPU
+              memory: 256Mi             # 메모리 상한. 초과 시 OOMKilled가 발생할 수 있음
+
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http                # 이름이 http인 컨테이너 포트, 즉 8080
+            periodSeconds: 5            # 5초 주기로 요청을 받을 준비가 됐는지 확인
+                                        # 반복 실패하면 NotReady로 표시되어 일반 Service 대상에서 제외
+
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10           # 10초 주기로 컨테이너가 응답하는지 확인
+                                        # 반복 실패하면 kubelet이 컨테이너를 재시작
+
+          volumeMounts:
+            - name: nginx               # 아래에 정의한 ConfigMap 볼륨 사용
+              mountPath: /etc/nginx/conf.d/default.conf  # 컨테이너 기본 설정 파일 위치에 마운트
+              subPath: default.conf     # 설정 디렉터리 전체 대신 default.conf 파일 하나를 마운트
+                                        # ConfigMap을 수정하면 파드를 교체해야 변경 내용이 반영됨
+
+      volumes:
+        - name: nginx
+          configMap:
+            name: web-nginx             # 위 ConfigMap의 데이터를 파일 형태로 제공

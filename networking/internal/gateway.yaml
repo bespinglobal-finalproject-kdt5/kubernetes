@@ -1,0 +1,64 @@
+# 1. 내부 ALB, CloudFront 접근, 서울 ACM 인증서
+apiVersion: gateway.k8s.aws/v1
+kind: LoadBalancerConfiguration
+metadata:
+  name: petclinic-internal-alb
+  namespace: petclinic
+spec:
+  scheme: internal
+  ipAddressType: ipv4
+  loadBalancerSubnets:
+    - identifier: subnet-00a5680aedda12e7c
+    - identifier: subnet-0eecba623231e46e0
+  securityGroupPrefixes:
+    - pl-22a6434b
+  listenerConfigurations:
+    - protocolPort: "HTTPS:443"
+      defaultCertificate: "arn:aws:acm:ap-northeast-2:723926525504:certificate/04ccd9ad-69d2-46cf-a0d6-544b2459e89d"
+---
+# 2. HTTPS 443 리스너를 열고 위 ALB 설정을 참조
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: petclinic-internal
+  namespace: petclinic
+spec:
+  gatewayClassName: petclinic-alb
+  infrastructure:
+    parametersRef:
+      group: gateway.k8s.aws
+      kind: LoadBalancerConfiguration
+      name: petclinic-internal-alb
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+# 3. API 요청은 WAS, 화면 요청은 WEB으로 전달
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: petclinic-internal
+  namespace: petclinic
+spec:
+  parentRefs:
+    - name: petclinic-internal
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /petclinic/api
+      backendRefs:
+        - name: was
+          port: 9966
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: web
+          port: 80
