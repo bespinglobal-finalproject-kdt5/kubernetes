@@ -89,3 +89,5 @@ kubeconfig.*
 *.before.yaml
 *.before.yml
 *~
+
+*.bundle
