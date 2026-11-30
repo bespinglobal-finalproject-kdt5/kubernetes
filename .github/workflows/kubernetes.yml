@@ -6,7 +6,7 @@ on:
 
 # github token에 저장소 내용 읽기 권한 부여
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check: # YAML에서 쓰는 작업 ID
