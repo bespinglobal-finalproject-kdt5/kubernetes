@@ -1,0 +1,27 @@
+name: Kubernetes CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Check YAML structure
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out PR code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install YAML parser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/yaml-check"
+          "$RUNNER_TEMP/yaml-check/bin/python" -m pip install PyYAML==6.0.2
+
+      - name: Check manifests and Helm values
+        run: '"$RUNNER_TEMP/yaml-check/bin/python" scripts/check_manifests.py'
