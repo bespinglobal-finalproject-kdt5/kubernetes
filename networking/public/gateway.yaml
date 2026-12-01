@@ -1,60 +1,60 @@
-apiVersion: gateway.k8s.aws/v1
-kind: LoadBalancerConfiguration
-metadata:
-  name: petclinic-public-alb
-  namespace: petclinic
-spec:
-  scheme: internet-facing
-  ipAddressType: ipv4
-  loadBalancerSubnets:
-    - identifier: subnet-05c2f2b27d4c086d0
-    - identifier: subnet-08e69179cc19201a9
-  sourceRanges:
-    - 0.0.0.0/0
-  securityGroupPrefixes:
-    - pl-22a6434b
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata:
-  name: petclinic-public
-  namespace: petclinic
-spec:
-  gatewayClassName: petclinic-alb
-  infrastructure:
-    parametersRef:
-      group: gateway.k8s.aws
-      kind: LoadBalancerConfiguration
-      name: petclinic-public-alb
-  listeners:
-    - name: http
-      port: 80
-      protocol: HTTP
-      allowedRoutes:
-        namespaces:
-          from: Same
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: petclinic-public
-  namespace: petclinic
-spec:
-  parentRefs:
-    - name: petclinic-public
-      sectionName: http
-  rules:
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /petclinic/api
-      backendRefs:
-        - name: was
-          port: 9966
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /
-      backendRefs:
-        - name: web
-          port: 80
+# apiVersion: gateway.k8s.aws/v1
+# kind: LoadBalancerConfiguration
+# metadata:
+#   name: petclinic-public-alb
+#   namespace: petclinic
+# spec:
+#   scheme: internet-facing
+#   ipAddressType: ipv4
+#   loadBalancerSubnets:
+#     - identifier: subnet-05c2f2b27d4c086d0
+#     - identifier: subnet-08e69179cc19201a9
+#   sourceRanges:
+#     - 0.0.0.0/0
+#   securityGroupPrefixes:
+#     - pl-22a6434b
+# ---
+# apiVersion: gateway.networking.k8s.io/v1
+# kind: Gateway
+# metadata:
+#   name: petclinic-public
+#   namespace: petclinic
+# spec:
+#   gatewayClassName: petclinic-alb
+#   infrastructure:
+#     parametersRef:
+#       group: gateway.k8s.aws
+#       kind: LoadBalancerConfiguration
+#       name: petclinic-public-alb
+#   listeners:
+#     - name: http
+#       port: 80
+#       protocol: HTTP
+#       allowedRoutes:
+#         namespaces:
+#           from: Same
+# ---
+# apiVersion: gateway.networking.k8s.io/v1
+# kind: HTTPRoute
+# metadata:
+#   name: petclinic-public
+#   namespace: petclinic
+# spec:
+#   parentRefs:
+#     - name: petclinic-public
+#       sectionName: http
+#   rules:
+#     - matches:
+#         - path:
+#             type: PathPrefix
+#             value: /petclinic/api
+#       backendRefs:
+#         - name: was
+#           port: 9966
+#     - matches:
+#         - path:
+#             type: PathPrefix
+#             value: /
+#       backendRefs:
+#         - name: web
+#           port: 80
