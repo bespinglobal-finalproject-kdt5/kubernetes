@@ -55,10 +55,4 @@ spec:
       backendRefs:
         - name: was
           port: 9966
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /
-      backendRefs:
-        - name: web
-          port: 80
+

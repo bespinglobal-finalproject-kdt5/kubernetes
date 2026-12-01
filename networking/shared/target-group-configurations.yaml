@@ -1,24 +1,6 @@
 apiVersion: gateway.k8s.aws/v1
 kind: TargetGroupConfiguration
 metadata:
-  name: web
-  namespace: petclinic
-spec:
-  targetReference:
-    group: ""
-    kind: Service
-    name: web
-  defaultConfiguration:
-    targetType: ip
-    healthCheckConfig:
-      healthCheckPath: /healthz
-      healthCheckProtocol: HTTP
-      matcher:
-        httpCode: "200"
----
-apiVersion: gateway.k8s.aws/v1
-kind: TargetGroupConfiguration
-metadata:
   name: was
   namespace: petclinic
 spec:
