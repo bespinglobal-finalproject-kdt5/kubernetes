@@ -35,6 +35,12 @@ jobs:
       # 방금 만든 가상 환경의 파이썬으로 scripts/check_manifests.py 실행 => 종료 코드 0이면 검사 통과
         run: '"$RUNNER_TEMP/yaml-check/bin/python" scripts/check_manifests.py'
 
+      # PR 코드에 기록된 주소를 읽는다. vN이나 digest를 CI에서 따로 고정하지 않는다.
+      - name: Read image references from PR manifests
+        run: |
+          "$RUNNER_TEMP/yaml-check/bin/python" scripts/check_manifests.py --images-only \
+            > "$RUNNER_TEMP/kubernetes-images.txt"
+
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
@@ -42,8 +48,11 @@ jobs:
           username: grapefruit0205
           password: ${{ secrets.GHCR_READ_TOKEN }}
 
-      - name: Check Web image
-        run: docker manifest inspect ghcr.io/bespinglobal-finalproject-kdt5/petclinic-web:v1
-
-      - name: Check WAS image
-        run: docker manifest inspect ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was@sha256:f18e656f7765ea6a1f8b985d49379cccbe1e847ee0f9f400c25df502d5673e43
+      # 태그와 digest 모두 매니페스트에 적힌 전체 주소 그대로 검사한다.
+      # 이미지를 실행하거나 EKS에 배포하는 작업은 아니다.
+      - name: Check images referenced by PR manifests
+        run: |
+          while IFS= read -r image; do
+            echo "Checking image: $image"
+            docker manifest inspect "$image" > /dev/null
+          done < "$RUNNER_TEMP/kubernetes-images.txt"
