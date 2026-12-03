@@ -58,7 +58,7 @@ spec:
       containers:
         - name: was
           # GHCR 이미지의 digest를 고정해 같은 이미지 버전을 재현할 수 있게 함.
-          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was@sha256:f18e656f7765ea6a1f8b985d49379cccbe1e847ee0f9f400c25df502d5673e43
+          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was:v3
           imagePullPolicy: IfNotPresent       # 해당 이미지가 노드에 없을 때 다운로드
 
           ports:
