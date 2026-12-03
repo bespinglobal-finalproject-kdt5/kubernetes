@@ -7,14 +7,11 @@ metadata:
 spec:
   scheme: internal
   ipAddressType: ipv4
-  loadBalancerSubnets:
-    - identifier: subnet-00a5680aedda12e7c
-    - identifier: subnet-0eecba623231e46e0
-  securityGroupPrefixes:
-    - pl-22a6434b
+  loadBalancerSubnets: []
+  securityGroupPrefixes: []
   listenerConfigurations:
     - protocolPort: "HTTPS:443"
-      defaultCertificate: "arn:aws:acm:ap-northeast-2:723926525504:certificate/04ccd9ad-69d2-46cf-a0d6-544b2459e89d"
+      defaultCertificate: ""
 ---
 # 2. HTTPS 443 리스너를 열고 위 ALB 설정을 참조
 apiVersion: gateway.networking.k8s.io/v1
@@ -37,7 +34,7 @@ spec:
         namespaces:
           from: Same
 ---
-# 3. API 요청은 WAS, 화면 요청은 WEB으로 전달
+# 3. API 요청을 WAS 서비스로 전달
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

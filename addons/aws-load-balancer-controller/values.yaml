@@ -1,6 +1,6 @@
-clusterName: petclinic-prod-eks
+clusterName: ""
 region: ap-northeast-2
-vpcId: vpc-0b2345aa3178a232e
+vpcId: ""
 replicaCount: 2
 image:
   tag: v3.6.3
@@ -8,7 +8,7 @@ serviceAccount:
   create: true
   name: aws-load-balancer-controller
   annotations:
-    eks.amazonaws.com/role-arn: arn:aws:iam::723926525504:role/petclinic-prod-eks-lbc-role
+    eks.amazonaws.com/role-arn: ""
 resources:
   requests:
     cpu: 100m

@@ -2,7 +2,7 @@ fullnameOverride: cluster-autoscaler
 cloudProvider: aws
 awsRegion: ap-northeast-2
 autoDiscovery:
-  clusterName: petclinic-prod-eks
+  clusterName: ""
 image:
   repository: registry.k8s.io/autoscaling/cluster-autoscaler
   tag: v1.37.0
@@ -11,7 +11,7 @@ rbac:
     create: true
     name: cluster-autoscaler
     annotations:
-      eks.amazonaws.com/role-arn: arn:aws:iam::723926525504:role/petclinic-prod-eks-ca-role
+      eks.amazonaws.com/role-arn: ""
 extraArgs:
   expander: least-waste
   scale-down-delay-after-add: 10m
