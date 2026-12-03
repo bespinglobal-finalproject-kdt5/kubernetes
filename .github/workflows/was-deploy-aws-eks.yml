@@ -1,0 +1,260 @@
+name: Deploy merged Kubernetes manifests to AWS EKS
+
+# 사람이 PR을 main에 병합하면 push 이벤트로 실행한다. PR 생성 시에는 배포하지 않는다.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'bootstrap/**'
+      - 'addons/**'
+      - 'apps/**'
+      - 'scaling/**'
+      - 'networking/**'
+      - '.github/workflows/was-deploy-aws-eks.yml'
+
+permissions:
+  contents: read # 이 Kubernetes 저장소의 병합된 커밋 checkout
+  id-token: write # OIDC 신원 토큰 발급. 실제 AWS 권한은 아래 Role 정책으로 제한한다.
+
+# 같은 클러스터에 명령을 동시에 보내지 않고 진행 중인 배포도 취소하지 않는다.
+concurrency:
+  group: petclinic-was-eks-prod
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  AWS_ROLE_ARN: arn:aws:iam::723926525504:role/WAS-DEPLOY-ROLE
+  MANAGEMENT_INSTANCE_ID: i-0ae812ecd951b9cce
+  SSM_DOCUMENT_NAME: AWS-RunShellScript
+  SSM_DOCUMENT_VERSION: '1'
+  EKS_CLUSTER_NAME: petclinic-prod-eks
+  K8S_NAMESPACE: petclinic
+  WAS_DEPLOYMENT: was
+  # Kubernetes 저장소 Settings → Secrets and variables → Actions → Variables에 등록한다.
+  # 실제 설치 정보를 관리자와 맞춘다. 이미지 태그와 Helm chart 버전은 서로 다르다.
+  LBC_RELEASE_NAME: ${{ vars.LBC_RELEASE_NAME }}
+  LBC_NAMESPACE: ${{ vars.LBC_NAMESPACE }}
+  LBC_CHART_VERSION: ${{ vars.LBC_CHART_VERSION }}
+  CA_RELEASE_NAME: ${{ vars.CA_RELEASE_NAME }}
+  CA_NAMESPACE: ${{ vars.CA_NAMESPACE }}
+  CA_CHART_VERSION: ${{ vars.CA_CHART_VERSION }}
+  # ConfigMap 데이터 변경 시 WAS 재시작 여부. 관리자와 정한 true 또는 false를 등록한다.
+  WAS_CONFIGMAP_RESTART: ${{ vars.WAS_CONFIGMAP_RESTART }}
+  AWS_PAGER: ''
+
+jobs:
+  deploy_was:
+    name: Apply YAML and upgrade Helm releases through SSM
+    if: github.repository == 'bespinglobal-finalproject-kdt5/kubernetes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04 # AWS 내부 접속은 하지 않고 SSM API를 호출할 Runner
+    # Kubernetes 저장소의 eks-deploy에는 Required reviewers 없이 main만 허용하도록 설정한다.
+    # 앱 저장소의 같은 이름 Environment와는 별개다.
+    environment: eks-deploy
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out the merged Kubernetes commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }} # 실행 도중 최신 main을 다시 조회하지 않는다.
+          persist-credentials: false
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: '723926525504'
+          role-session-name: kubernetes-was-${{ github.run_id }}
+
+      # CRD를 포함한 전체 파일은 SSM 명령 본문에 넣지 않는다.
+      # public 저장소의 실행 커밋 archive를 EC2에서 받아 크기 제한을 피한다.
+      # EC2에서 codeload.github.com과 Helm chart 저장소로 HTTPS 접속이 가능해야 한다.
+      - name: Prepare SSM deployment command
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import shlex
+          from pathlib import Path
+
+          # 미확정 값으로 클러스터를 변경하지 않는다. Variables는 환경 변수로 받는다.
+          required = ('LBC_RELEASE_NAME', 'LBC_NAMESPACE', 'LBC_CHART_VERSION',
+                      'CA_RELEASE_NAME', 'CA_NAMESPACE', 'CA_CHART_VERSION')
+          for key in required:
+              value = os.environ.get(key, '')
+              pattern = r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?' if key.endswith('VERSION') else r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?'
+              if not re.fullmatch(pattern, value):
+                  raise SystemExit(f'Set a valid repository variable: {key}')
+          if os.environ.get('WAS_CONFIGMAP_RESTART') not in ('true', 'false'):
+              raise SystemExit('Agree with the administrator and set WAS_CONFIGMAP_RESTART to true or false.')
+          sha = os.environ['GITHUB_SHA']
+          if not re.fullmatch(r'[0-9a-f]{40}', sha):
+              raise SystemExit('Invalid deployment commit.')
+          for directory in ('bootstrap', 'addons/crds', 'apps', 'scaling', 'networking'):
+              if not Path(directory).is_dir():
+                  raise SystemExit(f'Missing deployment directory: {directory}')
+          quote = shlex.quote
+          namespace = quote(os.environ['K8S_NAMESPACE'])
+          deployment = quote(os.environ['WAS_DEPLOYMENT'])
+          lbc = quote(os.environ['LBC_RELEASE_NAME'])
+          lbc_ns = quote(os.environ['LBC_NAMESPACE'])
+          ca = quote(os.environ['CA_RELEASE_NAME'])
+          ca_ns = quote(os.environ['CA_NAMESPACE'])
+          archive_url = f'https://codeload.github.com/bespinglobal-finalproject-kdt5/kubernetes/tar.gz/{sha}'
+
+          commands = [
+              'set -eu',
+              'export PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin:$PATH',
+              # 개인 profile·저장된 키 대신 EC2 인스턴스 Role로 인증한다.
+              'unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN',
+              'export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=false',
+              f'export AWS_REGION={quote(os.environ["AWS_REGION"])} AWS_DEFAULT_REGION={quote(os.environ["AWS_REGION"])}',
+              'command -v aws >/dev/null',
+              'command -v kubectl >/dev/null',
+              'command -v helm >/dev/null',
+              'command -v curl >/dev/null',
+              'command -v tar >/dev/null',
+              'command -v jq >/dev/null',
+              'command -v cmp >/dev/null',
+              'umask 077',
+              'deploy_dir=$(mktemp -d /tmp/petclinic-kubernetes-deploy.XXXXXX)',
+              # 이번 실행이 만든 임시 폴더 안에서만 정리한다. 기존 EC2 파일은 건드리지 않는다.
+              'trap \'cd /; find "$deploy_dir" -depth -delete\' EXIT',
+              f'curl --fail --silent --show-error --location {quote(archive_url)} --output "$deploy_dir/source.tar.gz"',
+              'mkdir "$deploy_dir/source"',
+              'tar -xzf "$deploy_dir/source.tar.gz" --strip-components=1 -C "$deploy_dir/source"',
+              'cd "$deploy_dir/source"',
+              f'echo {quote("Deploying Kubernetes commit: " + sha)}',
+              # 기존 관리자의 kubeconfig는 덮어쓰지 않고 이번 실행 전용 파일을 만든다.
+              f'aws eks update-kubeconfig --name {quote(os.environ["EKS_CLUSTER_NAME"])} --region {quote(os.environ["AWS_REGION"])} --kubeconfig "$deploy_dir/kubeconfig"',
+              'export KUBECONFIG="$deploy_dir/kubeconfig"',
+              # 관리자의 Helm 설정 파일을 덮어쓰지 않는다.
+              'export HELM_CACHE_HOME="$deploy_dir/helm-cache" HELM_CONFIG_HOME="$deploy_dir/helm-config" HELM_DATA_HOME="$deploy_dir/helm-data"',
+              # 실제 기존 release와 chart 종류를 확인한다. 신규 설치나 소유권 강제 인수는 하지 않는다.
+              f'helm status {lbc} -n {lbc_ns} >/dev/null',
+              f'helm list -n {lbc_ns} --filter {quote("^" + os.environ["LBC_RELEASE_NAME"] + "$")} -o json > "$deploy_dir/lbc.json"',
+              'jq -e \'length == 1 and (.[0].chart | startswith("aws-load-balancer-controller-"))\' "$deploy_dir/lbc.json" >/dev/null',
+              f'helm status {ca} -n {ca_ns} >/dev/null',
+              f'helm list -n {ca_ns} --filter {quote("^" + os.environ["CA_RELEASE_NAME"] + "$")} -o json > "$deploy_dir/ca.json"',
+              'jq -e \'length == 1 and (.[0].chart | startswith("cluster-autoscaler-"))\' "$deploy_dir/ca.json" >/dev/null',
+              'helm repo add eks https://aws.github.io/eks-charts',
+              'helm repo add autoscaler https://kubernetes.github.io/autoscaler',
+              'helm repo update',
+              # chart를 먼저 내려받아 잘못된 버전이면 어떤 리소스도 적용하기 전에 중단한다.
+              'mkdir "$deploy_dir/charts"',
+              f'helm pull eks/aws-load-balancer-controller --version {quote(os.environ["LBC_CHART_VERSION"])} --destination "$deploy_dir/charts"',
+              f'helm pull autoscaler/cluster-autoscaler --version {quote(os.environ["CA_CHART_VERSION"])} --destination "$deploy_dir/charts"',
+              f'kubectl -n {namespace} get deployment {deployment} -o name',
+              # ConfigMap은 env로 읽으므로 데이터 변경만으로 기존 Pod에 반영되지 않는다.
+              f'kubectl -n {namespace} get configmap was-db-config --ignore-not-found -o json > "$deploy_dir/config-before.json"',
+              'if [ -s "$deploy_dir/config-before.json" ]; then jq -Sc \'{data: (.data // {}), binaryData: (.binaryData // {})}\' "$deploy_dir/config-before.json" > "$deploy_dir/config-before-data.json"; else printf \'%s\\n\' null > "$deploy_dir/config-before-data.json"; fi',
+              # 1. Namespace → CRD. 큰 CRD는 last-applied 주석 제한을 피하도록 server-side로 적용한다.
+              'kubectl apply -R -f bootstrap/',
+              'kubectl apply --server-side --field-manager=petclinic-kubernetes-cd -R -f addons/crds/',
+              'kubectl wait --for=condition=Established -R -f addons/crds/',
+              # 2. values.yaml은 일반 리소스가 아니다. 기존 Helm release만 갱신한다.
+              # 파일에 없는 기존 설정은 유지하고 Git에 있는 values가 우선한다.
+              f'helm upgrade {lbc} "$deploy_dir/charts/aws-load-balancer-controller-{os.environ["LBC_CHART_VERSION"]}.tgz" -n {lbc_ns} --reuse-values -f addons/aws-load-balancer-controller/values.yaml --wait',
+              f'helm upgrade {ca} "$deploy_dir/charts/cluster-autoscaler-{os.environ["CA_CHART_VERSION"]}.tgz" -n {ca_ns} --reuse-values -f addons/cluster-autoscaler/values.yaml --wait',
+              # 3. 현재 저장소의 ConfigMap을 먼저 적용하고 앱·HPA 전체를 적용한다.
+              'kubectl apply -f apps/was/db-config.yaml',
+              'kubectl apply -R -f apps/',
+              'kubectl apply -R -f scaling/',
+              f'kubectl -n {namespace} get configmap was-db-config -o json > "$deploy_dir/config-after.json"',
+              'jq -Sc \'{data: (.data // {}), binaryData: (.binaryData // {})}\' "$deploy_dir/config-after.json" > "$deploy_dir/config-after-data.json"',
+              # true를 명시한 경우에만 변경된 ConfigMap 반영을 위해 WAS를 재시작한다.
+              f'if [ {quote(os.environ["WAS_CONFIGMAP_RESTART"])} = true ] && ! cmp -s "$deploy_dir/config-before-data.json" "$deploy_dir/config-after-data.json"; then kubectl -n {namespace} rollout restart deployment/{deployment}; fi',
+              # 4. GatewayClass·TargetGroupConfiguration → Gateway·HTTPRoute 순서로 적용한다.
+              'kubectl apply -R -f networking/shared/',
+              'kubectl apply -R -f networking/',
+              # Recreate 등 교체 전략은 매니페스트를 따른다. 자동 롤백·삭제 동기화는 하지 않는다.
+              f'kubectl -n {namespace} rollout status deployment/{deployment}',
+              f'kubectl -n {namespace} get deployment {deployment} -o wide',
+          ]
+          parameters = {
+              'commands': ['\n'.join(commands)],
+          }
+          Path(os.environ['RUNNER_TEMP'], 'was-ssm-parameters.json').write_text(
+              json.dumps(parameters), encoding='utf-8'
+          )
+          PY
+
+      - name: Send deployment command to management EC2
+        id: send
+        run: |
+          command_id=$(aws ssm send-command \
+            --instance-ids "$MANAGEMENT_INSTANCE_ID" \
+            --document-name "$SSM_DOCUMENT_NAME" \
+            --document-version "$SSM_DOCUMENT_VERSION" \
+            --parameters "file://$RUNNER_TEMP/was-ssm-parameters.json" \
+            --comment "Kubernetes deploy ${GITHUB_SHA}" \
+            --query 'Command.CommandId' --output text)
+          echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
+          echo "SSM command: $command_id"
+
+      # 명령 접수만으로 성공 처리하지 않는다. EC2 명령의 종료 상태와 종료 코드를 확인한다.
+      - name: Wait for SSM deployment result
+        id: result
+        env:
+          COMMAND_ID: ${{ steps.send.outputs.command_id }}
+        run: |
+          # 별도의 운영 제한 시간을 정하지 않고 SSM의 최종 상태까지 조회한다.
+          # SSM Document·GitHub Actions 자체의 기본 제한은 그대로 적용된다.
+          while true; do
+            if aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$MANAGEMENT_INSTANCE_ID" \
+              --output json > "$RUNNER_TEMP/was-ssm-result.json" \
+              2> "$RUNNER_TEMP/was-ssm-error.txt"; then
+              status=$(jq -r '.Status' "$RUNNER_TEMP/was-ssm-result.json")
+              echo "SSM status: $status"
+              case "$status" in
+                Pending|InProgress|Delayed|Cancelling)
+                  ;;
+                *)
+                  echo "status=$status" >> "$GITHUB_OUTPUT"
+                  jq -r '.StandardOutputContent, .StandardErrorContent' "$RUNNER_TEMP/was-ssm-result.json"
+                  if [[ "$status" == 'Success' ]] && \
+                    jq -e '.ResponseCode == 0' "$RUNNER_TEMP/was-ssm-result.json" >/dev/null; then
+                    exit 0
+                  fi
+                  echo 'Remote deployment failed. No automatic rollback is configured.' >&2
+                  exit 1
+                  ;;
+              esac
+            elif ! grep -q 'InvocationDoesNotExist' "$RUNNER_TEMP/was-ssm-error.txt"; then
+              # 전송 직후 결과 등록 지연만 재시도한다. 권한 오류 등은 즉시 실패 처리한다.
+              cat "$RUNNER_TEMP/was-ssm-error.txt" >&2
+              exit 1
+            fi
+            sleep 10
+          done
+
+      - name: Write deployment summary
+        if: always()
+        env:
+          COMMAND_ID: ${{ steps.send.outputs.command_id }}
+          COMMAND_STATUS: ${{ steps.result.outputs.status }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo '## Kubernetes EKS deployment through SSM'
+            echo "- Kubernetes commit: $GITHUB_SHA"
+            echo "- Cluster: $EKS_CLUSTER_NAME"
+            echo "- Target: $K8S_NAMESPACE / $WAS_DEPLOYMENT"
+            echo '- YAML scope: bootstrap, addons/crds, apps, scaling, networking'
+            echo "- Helm LBC: $LBC_NAMESPACE / $LBC_RELEASE_NAME (chart $LBC_CHART_VERSION)"
+            echo "- Helm autoscaler: $CA_NAMESPACE / $CA_RELEASE_NAME (chart $CA_CHART_VERSION)"
+            echo "- Restart WAS on ConfigMap change: $WAS_CONFIGMAP_RESTART"
+            echo "- Management EC2: $MANAGEMENT_INSTANCE_ID"
+            echo "- SSM Document: $SSM_DOCUMENT_NAME (version $SSM_DOCUMENT_VERSION)"
+            echo "- SSM command: ${COMMAND_ID:-not sent}"
+            echo "- SSM result: ${COMMAND_STATUS:-not confirmed}"
+            echo "- Job result: $JOB_STATUS"
+            echo '- Automatic rollback: not configured'
+            echo '- Deleted Git files: not automatically deleted from the cluster'
+          } >> "$GITHUB_STEP_SUMMARY"
