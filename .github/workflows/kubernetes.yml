@@ -1,0 +1,49 @@
+name: Kubernetes CI
+
+on:
+  pull_request:
+    branches: [main]
+
+# github token에 저장소 내용 읽기 권한 부여
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  check: # YAML에서 쓰는 작업 ID
+    name: Check Kubernetes CI # GitHub 화면에 보이는 작업 이름
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10 # 10분을 넘기면 GitHub 작업 중단
+
+    # 컴퓨터에서 무엇을 어떤 순서로 할까?
+    steps:
+      # 1. 검사할 코드 가져오기
+      - name: Check out PR code
+        uses: actions/checkout@v6 # 이미 만들어진 GitHubAction을 가져와서 실행하는 키
+                                  # 검사할 저장소 파일을 Runner의 작업 폴더에 준비
+        with:
+          persist-credentials: true # 코드를 가져온 뒤 Git 인증 정보를 후속 단계가 재사용할 수 
+
+      # 2.YAML을 읽을 도구 설치
+      - name: Install YAML parser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/yaml-check"
+          "$RUNNER_TEMP/yaml-check/bin/python" -m pip install PyYAML==6.0.2
+
+      # 3. 같은 파이썬으로 검사 시작
+      - name: Check manifests and Helm values
+      # 방금 만든 가상 환경의 파이썬으로 scripts/check_manifests.py 실행 => 종료 코드 0이면 검사 통과
+        run: '"$RUNNER_TEMP/yaml-check/bin/python" scripts/check_manifests.py'
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: grapefruit0205
+          password: ${{ secrets.GHCR_READ_TOKEN }}
+
+      - name: Check Web image
+        run: docker manifest inspect ghcr.io/bespinglobal-finalproject-kdt5/petclinic-web:v1
+
+      - name: Check WAS image
+        run: docker manifest inspect ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was@sha256:f18e656f7765ea6a1f8b985d49379cccbe1e847ee0f9f400c25df502d5673e43
