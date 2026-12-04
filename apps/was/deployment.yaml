@@ -149,15 +149,12 @@ spec:
               value: readinessState,db       # 요청 수신 준비 상태와 DB 연결 상태를 함께 검사
 
             - name: MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE
-              value: health,info,prometheus                # Actuator 웹 노출 대상은 health와 info로 제한,# prometheus 엔드포인트 노출 추가
+              value: health,info,prometheus  # Actuator 웹 노출 대상(health, info, prometheus)
                                              # 외부 접근 가능 여부는 Gateway·보안 설정에서 별도 결정
-          # HTTP P95 지연시간(histogram_quantile) 계산용 버킷 활성화
-            - name: MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILES_HISTOGRAM_HTTP_SERVER_REQUESTS
-              value: 'true'
 
             # ── JVM 및 컨테이너 자원 ────────────────────────
             - name: JAVA_TOOL_OPTIONS
-              value: -XX:MaxRAMPercentage=65.0  # 컨테이너 메모리 기준 최대 Java 힙 비율
+              value: -XX:MaxRAMPercentage=65.0 -Dmanagement.metrics.distribution.percentiles-histogram.http.server.requests=true  # 최대 Java 힙 비율 + HTTP P95 히스토그램 활성화
                                                 # 힙 외 메모리까지 포함한 JVM 전체 사용량 상한은 아님
             - name: SPRING_SQL_INIT_PLATFORM
               valueFrom:
