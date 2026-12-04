@@ -111,3 +111,30 @@ alloy:
           url = "http://10.20.0.9:9090/api/v1/write"
         }
       }
+      // 2-4. 자기 노드의 was 파드만 필터링 (포트 9966)
+      discovery.relabel "was_metrics" {
+        targets = discovery.kubernetes.local_pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app"]
+          regex         = "petclinic;was"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_ip"]
+          replacement   = "${1}:9966"
+          target_label  = "__address__"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+      }
+
+      // 2-5. Spring Boot Actuator(/petclinic/actuator/prometheus) 스크랩 -> Prometheus
+      prometheus.scrape "was_actuator" {
+        targets         = discovery.relabel.was_metrics.output
+        metrics_path    = "/petclinic/actuator/prometheus"
+        scrape_interval = "15s"
+        forward_to      = [prometheus.remote_write.monitoring_vm.receiver]
+      }
