@@ -4,7 +4,14 @@ from pathlib import Path # 파일 경로를 다루는 파이썬 도구
 import yaml # 워크플로에서 설치한 PyYAML
 
 # 1. 검사할 파일 찾기
-YAML_DIRECTORIES = ("addons", "apps", "bootstrap", "networking", "scaling")
+YAML_DIRECTORIES = (
+    "addons",
+    "apps",
+    "bootstrap",
+    "networking",
+    "scaling",
+    "argocd",
+)
 YAML_SUFFIXES = {".yaml", ".yml"}
 
 
@@ -16,6 +23,7 @@ def find_yaml_files():
         for path in Path(directory).rglob("*") # 3-2. 해당 폴더와 하위 폴더의 경로 찾기
         if path.is_file() and path.suffix in YAML_SUFFIXES # 실제 파일인지 확인하고 확장자로 확인 => 조건이 맞으면 목록에 넣음
     )
+
 # 4. main이 파일 하나를 check_fule(path)
 def check_file(path):
     errors = []
