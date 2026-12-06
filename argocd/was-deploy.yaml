@@ -1,0 +1,61 @@
+# 한 파일 안에 AppProject(허용 범위)와 Application(배포 대상)을 함께 정의한다.
+# 1. AppProject: 사용할 Git·배포 대상·리소스 범위
+# 기존 petclinic 프로젝트 이름을 유지한다. 적용 전 기존 권한 설정과 비교한다.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+
+metadata:
+  name: petclinic # [권한 묶음 이름] Application의 spec.project와 연결
+  namespace: argocd # [설정 보관 장소] Argo CD가 관리하는 AppProject 객체 위치
+
+spec:
+  description: PetClinic WAS 배포
+
+  # 이 Git 저장소의 매니페스트만 소스로 허용한다.
+  sourceRepos:
+    - https://github.com/bespinglobal-finalproject-kdt5/kubernetes.git
+
+  # 현재 EKS의 기존 WAS namespace만 배포 대상으로 허용한다.
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: petclinic
+
+  # 이 파일이 클러스터 전체에 영향을 주는 종류의 리소스를 배포하지 못하게 제한
+  # ex. 클러스터 전체 범위인 Namespace·ClusterRole는 허용X
+  clusterResourceWhitelist: []
+
+  # 현재 apps/was의 세 종류만 허용한다. Pod·ReplicaSet은 Deployment가 관리한다.
+  # Secret은 기존 것을 참조하며, 이 Application이 생성·관리하지 않는다.
+  namespaceResourceWhitelist:
+    - group: "" # 폴더명이 아니라 Kubernetes API 그룹
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+
+---
+# 2. Application: 위 프로젝트의 허용 범위 안에서 WAS 배포 설정을 읽는다.
+# 기존 petclinic-was 이름을 유지하므로 삭제하거나 새 이름으로 만들지 않는다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+
+metadata:
+  name: petclinic-was # [Application 이름] Argo CD 화면의 배포 관리 항목
+  namespace: argocd # [설정 보관 장소] 실제 WAS 배포 namespace와 다르다.
+
+spec:
+  project: petclinic # [AppProject 이름] 이 파일 위쪽의 프로젝트와 연결
+
+  source:
+    # WAS 소스 코드나 GHCR이 아니라 배포 YAML이 있는 Git 저장소
+    repoURL: https://github.com/bespinglobal-finalproject-kdt5/kubernetes.git
+    targetRevision: main # [추적 브랜치]
+    path: apps/was # [관리 폴더] Deployment·Service·ConfigMap
+
+  destination:
+    server: https://kubernetes.default.svc # [배포 클러스터] 동일 EKS
+    namespace: petclinic # [실제 WAS 배포 장소] 기존 값 유지
+
+# 자동 Sync와 삭제 finalizer는 추가하지 않는다.
+# 기존 Application의 설정과 Diff를 검토한 뒤 수동 Sync한다.
