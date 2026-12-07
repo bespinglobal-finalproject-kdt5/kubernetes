@@ -1,0 +1,195 @@
+# ── 1. Deployment: Spring REST 파드 운영 ────────────────────
+apiVersion: apps/v1                 # Deployment가 속한 Kubernetes API 그룹과 버전
+kind: Deployment
+metadata:
+  name: was                       # Deployment 이름. 예: kubectl get deployment was
+  namespace: petclinic             # 배포할 네임스페이스
+
+spec:
+  revisionHistoryLimit: 3          # 롤백에 사용할 이전 ReplicaSet을 최대 3개 보관
+  progressDeadlineSeconds: 600      # 롤아웃이 600초 동안 진행되지 않으면 상태에 실패 표시
+                                   # 이 설정 자체가 자동 롤백을 수행하지는 않음
+
+  strategy:
+    type: Recreate                 # 배포 갱신 시 기존 파드를 종료한 뒤 새 파드를 시작
+                                   # 현재 파드가 1개라 교체 중 API 요청이 실패할 수 있음
+
+  selector:
+    matchLabels:
+      app: was                    # 이 Deployment가 관리할 파드를 식별하는 라벨
+
+  template:
+    metadata:
+      labels:
+        app: was                  # 새 파드에 붙일 라벨. Deployment와 Service가 사용
+
+    spec:
+      # 파드에 Kubernetes API용 서비스 계정 토큰을 자동으로 넣지 않음.
+      # 아래 Secret 참조나 이미지 다운로드는 이 토큰 없이도 동작함.
+      automountServiceAccountToken: false
+
+      imagePullSecrets:
+        - name: ghcr-pull           # GHCR 이미지 다운로드에 사용하는 Secret
+                                   # petclinic 네임스페이스에 존재해야 함
+
+      # 종료 요청을 받은 컨테이너가 정상 종료할 수 있도록 최대 45초의 유예를 둠.
+      terminationGracePeriodSeconds: 45
+
+      # 복제본이 여러 개일 때 동일 앱 파드를 서로 다른 노드와 AZ에 분산하도록 유도.
+      # 현재처럼 파드가 1개면 분산에 따른 이중화 효과는 없음.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname   # 노드를 기준으로 분산
+          whenUnsatisfiable: ScheduleAnyway     # 배치가 고르지 않아도 스케줄링은 허용
+          labelSelector:
+            matchLabels:
+              app: was                        # 분산을 계산할 때 was 파드를 집계
+
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: topology.kubernetes.io/zone  # AZ를 기준으로 분산
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: was
+          matchLabelKeys:
+            - pod-template-hash
+
+      containers:
+        - name: was
+          # GHCR 이미지의 digest를 고정해 같은 이미지 버전을 재현할 수 있게 함.
+          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was:v5
+          imagePullPolicy: IfNotPresent       # 해당 이미지가 노드에 없을 때 다운로드
+
+          ports:
+            - name: http                     # Service와 Probe가 참조하는 포트 이름
+              containerPort: 9966            # 컨테이너 포트 선언. 실제 수신은 SERVER_PORT가 설정
+
+          envFrom: []                        # ConfigMap이나 Secret 전체를 일괄 주입하지 않음
+                                             # 아래 env에서 필요한 값을 각각 지정
+          env:
+            # ── Spring 실행 설정 ────────────────────────────
+            - name: SPRING_PROFILES_ACTIVE
+              value: spring-data-jpa         # JPA 프로파일 활성화. DB 종류는 아래 JDBC 설정으로 지정
+
+            - name: SERVER_PORT
+              value: '9966'                  # Spring Boot가 요청을 받는 실제 포트
+
+            - name: SERVER_SERVLET_CONTEXT_PATH
+              value: /petclinic/             # API와 Actuator 경로에 붙는 애플리케이션 기본 경로
+
+            # ── RDS PostgreSQL 연결 ─────────────────────────
+            # RDS 엔드포인트의 5432 포트에서 petclinic DB에 직접 접속.
+            # sslmode=require는 TLS 암호화를 요구하지만 서버 인증서와 호스트 이름은 검증하지 않음.
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: was-db-config
+                  key: SPRING_DATASOURCE_URL
+
+            - name: SPRING_DATASOURCE_DRIVER_CLASS_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: was-db-config
+                  key: SPRING_DATASOURCE_DRIVER_CLASS_NAME
+
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: was-rds-db     # petclinic에 준비된 DB 인증 Secret
+                  key: username              # Secret의 username 값을 환경변수로 주입
+
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: was-rds-db
+                  key: password              # Secret의 password 값을 환경변수로 주입
+
+            # ── DB 초기화와 스키마 ───────────────────────────
+            - name: SPRING_SQL_INIT_MODE
+              valueFrom:
+                configMapKeyRef:
+                  name: was-db-config
+                  key: SPRING_SQL_INIT_MODE
+                                             # 새 파드로 확장해도 이 초기화 경로로 샘플 데이터가 재적재되지 않음
+                                             # 앱의 보호자 등록 같은 정상 API 쓰기는 가능
+
+            - name: SPRING_JPA_HIBERNATE_DDL_AUTO
+              valueFrom:
+                configMapKeyRef:
+                  name: was-db-config
+                  key: SPRING_JPA_HIBERNATE_DDL_AUTO
+                                             # 위 SQL 초기화 설정과 별개. 샘플 데이터를 넣는 설정은 아님
+
+            - name: SPRING_H2_CONSOLE_ENABLED
+              value: 'false'                 # H2 웹 콘솔 비활성화
+
+            # ── HikariCP 연결 풀 ─────────────────────────────
+            - name: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+              valueFrom:
+                configMapKeyRef:
+                  name: was-db-config
+                  key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+                                             # 같은 설정으로 4개를 띄우면 앱 풀 상한은 총 20개
+
+            - name: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
+              valueFrom:
+                configMapKeyRef:
+                  name: was-db-config
+                  key: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
+
+            # ── Spring Boot Actuator 상태 검사 ───────────────
+            - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
+              value: 'true'                  # /actuator/health/liveness와 readiness 사용
+
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE
+              value: livenessState           # 앱 생존 상태만 검사. DB 상태는 여기서 제외
+
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: readinessState,db       # 요청 수신 준비 상태와 DB 연결 상태를 함께 검사
+
+            - name: MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE
+              value: health,info,prometheus  # Actuator 웹 노출 대상(health, info, prometheus)
+                                             # 외부 접근 가능 여부는 Gateway·보안 설정에서 별도 결정
+
+            # ── JVM 및 컨테이너 자원 ────────────────────────
+            - name: JAVA_TOOL_OPTIONS
+              value: -XX:MaxRAMPercentage=65.0 -Dmanagement.metrics.distribution.percentiles-histogram.http.server.requests=true  # 최대 Java 힙 비율 + HTTP P95 히스토그램 활성화
+                                                # 힙 외 메모리까지 포함한 JVM 전체 사용량 상한은 아님
+            - name: SPRING_SQL_INIT_PLATFORM
+              valueFrom:
+                configMapKeyRef:
+                  name: was-db-config
+                  key: SPRING_SQL_INIT_PLATFORM
+
+          resources:
+            requests:
+              cpu: 250m                     # 스케줄링 요청량 0.25 vCPU. CPU 사용률 기반 HPA의 분모
+              memory: 768Mi                 # 노드에 파드를 배치할 때 사용하는 메모리 요청량
+            limits:
+              cpu: '1'                      # CPU 사용 상한 1 vCPU
+              memory: 1536Mi                # 메모리 상한 1.5 GiB. 초과 시 OOMKilled가 발생할 수 있음
+
+          # ── Kubernetes Probe: kubelet이 파드에 직접 요청 ──
+          startupProbe:
+            httpGet:
+              path: /petclinic/actuator/health/liveness
+              port: http                    # 컨테이너의 이름 있는 포트 http, 즉 9966
+            periodSeconds: 5                # 5초 간격으로 시작 상태 확인
+            failureThreshold: 60            # 연속 60번 실패하면 재시작. 기동 여유는 약 5분
+                                            # 이 검사에 성공한 뒤 readiness와 liveness 검사 시작
+
+          readinessProbe:
+            httpGet:
+              path: /petclinic/actuator/health/readiness
+              port: http
+            periodSeconds: 10               # 10초 주기로 요청 수신 가능 상태 검사
+            timeoutSeconds: 3               # 응답이 3초 안에 오지 않으면 해당 검사 실패
+                                            # 반복 실패하면 NotReady로 표시되어 일반 Service 대상에서 제외
+
+          livenessProbe:
+            httpGet:
+              path: /petclinic/actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3               # 생존 검사에 반복 실패하면 컨테이너를 재시작

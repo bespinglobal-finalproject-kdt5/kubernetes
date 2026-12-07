@@ -1,0 +1,10 @@
+replicas: 1
+
+collectors:
+  - nodes
+  - pods
+  - deployments
+  - horizontalpodautoscalers
+
+service:
+  port: 8080
