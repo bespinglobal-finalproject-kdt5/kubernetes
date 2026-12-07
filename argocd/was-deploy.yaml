@@ -57,5 +57,9 @@ spec:
     server: https://kubernetes.default.svc # [배포 클러스터] 동일 EKS
     namespace: petclinic # [실제 WAS 배포 장소] 기존 값 유지
 
-# 자동 Sync와 삭제 finalizer는 추가하지 않는다.
-# 기존 Application의 설정과 Diff를 검토한 뒤 수동 Sync한다.
+  # 배포 승인은 GitHub PR에서 받고, main 병합 후 Argo CD가 자동 반영한다.
+  syncPolicy:
+    automated:
+      enabled: true # main의 배포 설정 변경을 감지하면 자동 Sync
+      prune: false # Git에서 빠진 리소스를 자동 삭제하지 않음
+      selfHeal: false # 클러스터에서만 발생한 변경으로 자동 Sync하지 않음
