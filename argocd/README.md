@@ -32,13 +32,37 @@ Argo CD 자체의 Terraform·Helm 설치, AWS 인프라, 실제 WAS 이미지·n
    다른 Application에 영향을 준다면 그대로 적용하지 않고 담당자와 조정한다.
 3. 코드 PR을 검토·병합하고, 기존 설정과 이 파일의 차이를 검토한 뒤 승인된 경우에만 적용한다.
    같은 이름의 객체를 갱신하므로 기존 Application을 삭제할 필요가 없다.
-4. Application에서 이미지·DB 설정·Pod template 등의 Diff를 검토한 뒤 승인된 수동 Sync를 진행한다.
+4. 자동 Sync 활성화 전 현재 main과 실제 상태의 Diff를 확인한다. 활성화 시 이미 존재하는
+   차이도 배포될 수 있으므로 이미지·DB 설정·Pod template을 검토한다.
    Force·Replace·Prune은 별도 검토 없이 선택하지 않는다.
-5. Synced / Healthy, Pod와 업무 기능을 확인한다. 자동 동기화는 별도 검토 후 설정한다.
+5. 적용 후 자동 Sync 정책, Synced / Healthy, Pod와 업무 기능을 확인한다.
 
-이 파일에는 자동 Sync와 삭제 finalizer를 추가하지 않았다. 기존 객체에 별도로 설정된
-자동 Sync·finalizer가 있다면 실제 적용 전 확인한다.
+이 파일은 자동 Sync를 활성화하고 자동 Prune·Self Heal은 비활성화한다.
+삭제 finalizer는 추가하지 않았다. 기존 객체의 정책·finalizer는 실제 적용 전 확인한다.
 코드 검사는 YAML 문법·정적 참조 확인이며, 실제 클러스터 적용 완료를 의미하지 않는다.
+
+## 승인과 자동 배포
+
+1. WAS 소스 변경은 GitHub Actions에서 이미지 빌드·게시 후 배포 YAML의 이미지 변경 PR로 연결한다.
+   배포 설정을 직접 변경하는 경우에도 PR을 만든다.
+2. Kubernetes 저장소의 PR에서 변경을 검토·승인하고 main에 병합한다.
+3. Argo CD는 main의 apps/was 변경을 감지하면 자동 Sync한다. 별도 Sync 버튼 승인은 두지 않는다.
+4. 배포 후 Synced / Healthy와 실제 Pod 이미지·업무 기능을 확인한다.
+
+PR 승인은 이 YAML만으로 강제되지 않는다. GitHub main 브랜치의 Ruleset 또는 보호 규칙에서
+PR 필수, 승인 필수, 필수 CI 검사를 설정하고 직접 push·우회 권한을 제한해야 한다.
+현재 GitHub 보호 규칙과 이미지 변경 PR 자동 생성 연결의 실제 동작은 별도 확인이 필요하다.
+
+| UI 옵션 | 코드 | 의미 |
+| --- | --- | --- |
+| ENABLE AUTO-SYNC | `enabled: true` | Git 변경을 자동으로 반영 |
+| PRUNE RESOURCES | `prune: false` | Git에서 제거된 리소스를 자동 삭제하지 않음 |
+| SELF HEAL | `selfHeal: false` | 클러스터에서만 발생한 변경으로 자동 Sync하지 않음 |
+
+Self Heal을 꺼도 이후 Git 변경에 따른 Sync에서 수동 변경이 덮어써질 수 있다.
+Git에서 리소스를 삭제하는 변경은 자동 Prune이 꺼져 있으므로 별도 삭제 검토가 필요하다.
+Application은 apps/was만 읽으므로 이 폴더의 통합 설정 파일 자체는 스스로 적용하지 않는다.
+정책 변경은 검토 후 별도로 등록하고, UI에서 설정했다면 Git의 설정과 일치하는지 확인한다.
 
 ## 로컬 검사
 
@@ -51,4 +75,5 @@ python3 scripts/check_manifests.py
 ## 공식 참고
 
 - [Argo CD AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+- [자동 Sync 정책](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 - [Application 삭제와 리소스 보존](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/)
