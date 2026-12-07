@@ -1,13 +1,13 @@
 apiVersion: gateway.k8s.aws/v1
 kind: TargetGroupConfiguration
 metadata:
-  name: was
+  name: was-blue                 # [변경] Blue TargetGroupConfiguration
   namespace: petclinic
 spec:
   targetReference:
     group: ""
     kind: Service
-    name: was
+    name: was-blue                # [변경] Blue Service
   defaultConfiguration:
     targetType: ip
     healthCheckConfig:

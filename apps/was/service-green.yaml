@@ -1,14 +1,14 @@
-# ── 2. Service: REST 파드에 접근하는 내부 주소 ───────────────
+# ── 2. Service: Green REST 파드에 접근하는 내부 주소 ───────────────
 apiVersion: v1
 kind: Service
 metadata:
-  name: was                       # 같은 네임스페이스에서는 was:9966으로 접근
+  name: was-green                 # [변경] 같은 네임스페이스에서는 was-green:9966으로 접근
   namespace: petclinic
 
 spec:
   type: ClusterIP                  # 클러스터 내부용 IP 제공. 외부 ALB는 Gateway·LBC가 구성
   selector:
-    app: was                      # 이 라벨을 가진 파드를 Service 대상으로 선택
+    app: was-green                   # [변경] 이 라벨을 가진 Green 파드를 Service 대상으로 선택
 
   ports:
     - name: http                   # Service 포트의 이름

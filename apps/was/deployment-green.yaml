@@ -1,8 +1,8 @@
-# ── 1. Deployment: Spring REST 파드 운영 ────────────────────
+# ── 1. Deployment: Green Spring REST 파드 운영 ────────────────────
 apiVersion: apps/v1                 # Deployment가 속한 Kubernetes API 그룹과 버전
 kind: Deployment
 metadata:
-  name: was                       # Deployment 이름. 예: kubectl get deployment was
+  name: was-green                  # [변경] Green Deployment. 예: kubectl get deployment was-green
   namespace: petclinic             # 배포할 네임스페이스
 
 spec:
@@ -12,16 +12,16 @@ spec:
 
   strategy:
     type: Recreate                 # 배포 갱신 시 기존 파드를 종료한 뒤 새 파드를 시작
-                                   # 현재 파드가 1개라 교체 중 API 요청이 실패할 수 있음
+                                   # 트래픽을 받는 상태에서 갱신하면 교체 중 API 요청이 실패할 수 있음
 
   selector:
     matchLabels:
-      app: was                    # 이 Deployment가 관리할 파드를 식별하는 라벨
+      app: was-green                    # [변경] 이 Deployment가 관리할 Green 파드를 식별하는 라벨
 
   template:
     metadata:
       labels:
-        app: was                  # 새 파드에 붙일 라벨. Deployment와 Service가 사용
+        app: was-green                  # [변경] Green 파드 라벨. Deployment와 Service가 사용
 
     spec:
       # 파드에 Kubernetes API용 서비스 계정 토큰을 자동으로 넣지 않음.
@@ -35,15 +35,15 @@ spec:
       # 종료 요청을 받은 컨테이너가 정상 종료할 수 있도록 최대 45초의 유예를 둠.
       terminationGracePeriodSeconds: 45
 
-      # 복제본이 여러 개일 때 동일 앱 파드를 서로 다른 노드와 AZ에 분산하도록 유도.
-      # 현재처럼 파드가 1개면 분산에 따른 이중화 효과는 없음.
+      # 복제본이 여러 개일 때 같은 색상의 Green 파드를 서로 다른 노드와 AZ에 분산하도록 유도.
+      # Green 복제본이 1개일 때는 노드나 AZ 하나에서만 실행됨.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname   # 노드를 기준으로 분산
           whenUnsatisfiable: ScheduleAnyway     # 배치가 고르지 않아도 스케줄링은 허용
           labelSelector:
             matchLabels:
-              app: was                        # 분산을 계산할 때 was 파드를 집계
+              app: was-green               # [변경] 노드 분산을 계산할 때 Green 파드를 집계
 
         - maxSkew: 1
           minDomains: 2
@@ -51,14 +51,14 @@ spec:
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
-              app: was
+              app: was-green               # [변경] AZ 분산을 계산할 때 Green 파드를 집계
           matchLabelKeys:
             - pod-template-hash
 
       containers:
-        - name: was
+        - name: was                  # [유지] Blue·Green 공통 컨테이너 이름
           # GHCR 이미지의 digest를 고정해 같은 이미지 버전을 재현할 수 있게 함.
-          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was:v5
+          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was@sha256:2a1e66c26d104a47e52c42b7b77a89343c09cc262f53f637c6052081d3237e7a  # [고정] 운영 중인 이미지 digest          
           imagePullPolicy: IfNotPresent       # 해당 이미지가 노드에 없을 때 다운로드
 
           ports:
@@ -67,6 +67,7 @@ spec:
 
           envFrom: []                        # ConfigMap이나 Secret 전체를 일괄 주입하지 않음
                                              # 아래 env에서 필요한 값을 각각 지정
+          # Blue와 Green은 같은 DB ConfigMap과 Secret을 참조한다.
           env:
             # ── Spring 실행 설정 ────────────────────────────
             - name: SPRING_PROFILES_ACTIVE
@@ -130,7 +131,7 @@ spec:
                 configMapKeyRef:
                   name: was-db-config
                   key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
-                                             # 같은 설정으로 4개를 띄우면 앱 풀 상한은 총 20개
+                                             # 풀 상한이 5개일 때 두 색상 합산 4파드면 앱 풀 상한은 총 20개
 
             - name: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
               valueFrom:

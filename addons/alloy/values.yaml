@@ -35,6 +35,27 @@ alloy:
         }
       }
 
+      discovery.relabel "kube_state_metrics" {
+        targets = discovery.kubernetes.local_pods.targets
+
+        rule {
+          source_labels = [
+            "__meta_kubernetes_namespace",
+            "__meta_kubernetes_pod_label_app_kubernetes_io_name",
+            "__meta_kubernetes_pod_container_port_number",
+          ]
+          regex  = "monitoring;kube-state-metrics;8080"
+          action = "keep"
+        }
+      }
+
+      prometheus.scrape "kube_state_metrics" {
+        targets         = discovery.relabel.kube_state_metrics.output
+        job_name        = "kube-state-metrics"
+        scrape_interval = "30s"
+        forward_to      = [prometheus.remote_write.monitoring_vm.receiver]
+      }
+
       // 1-2. 필요한 네임스페이스만 필터링하고 Grafana 검색용 라벨 부여
       discovery.relabel "pod_logs" {
         targets = discovery.kubernetes.local_pods.targets
@@ -68,36 +89,6 @@ alloy:
       loki.source.kubernetes "pod_logs" {
         targets    = discovery.relabel.pod_logs.output
         forward_to = [loki.write.monitoring_vm.receiver]
-      }
-
-      // [추가] Kubernetes API에서 Warning Event를 수집한다.
-      loki.source.kubernetes_events "warnings" {
-        namespaces = ["petclinic", "kube-system"]
-        job_name   = "eks-events"
-        log_format = "logfmt"
-        forward_to = [loki.process.kubernetes_warnings.receiver]
-
-        clustering {
-          enabled = true
-        }
-      }
-
-      // [추가] 이벤트 타입을 추출하고 Warning만 Loki로 보낸다.
-      loki.process "kubernetes_warnings" {
-        forward_to = [loki.write.monitoring_vm.receiver]
-
-        stage.logfmt {
-          mapping = { event_type = "type" }
-        }
-
-        stage.labels {
-          values = { event_type = "event_type" }
-        }
-
-        stage.match {
-          selector = "{job=\"eks-events\",event_type!=\"Warning\"}"
-          action   = "drop"
-        }
       }
 
       // 1-4. 목적지: 모니터링 EC2의 Loki
@@ -147,17 +138,53 @@ alloy:
 
         rule {
           source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app"]
-          regex         = "petclinic;was"
+          regex         = "petclinic;was(-blue|-green)?"
           action        = "keep"
         }
+
         rule {
           source_labels = ["__meta_kubernetes_pod_ip"]
           replacement   = "${1}:9966"
           target_label  = "__address__"
         }
+
         rule {
           source_labels = ["__meta_kubernetes_pod_name"]
           target_label  = "pod"
+        }
+
+        // [추가] Grafana에서 Blue와 Green을 app 라벨로 구분한다.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          target_label  = "app"
+        }
+      }
+
+      loki.source.kubernetes_events "warnings" {
+        namespaces = ["petclinic", "kube-system"]
+        job_name   = "eks-events"
+        log_format = "logfmt"
+        forward_to = [loki.process.kubernetes_warnings.receiver]
+
+        clustering {
+          enabled = true
+        }
+      }
+
+      loki.process "kubernetes_warnings" {
+        forward_to = [loki.write.monitoring_vm.receiver]
+
+        stage.logfmt {
+          mapping = { event_type = "type" }
+        }
+
+        stage.labels {
+          values = { event_type = "event_type" }
+        }
+
+        stage.match {
+          selector = "{job=\"eks-events\",event_type!=\"Warning\"}"
+          action   = "drop"
         }
       }
 
@@ -166,28 +193,5 @@ alloy:
         targets         = discovery.relabel.was_metrics.output
         metrics_path    = "/petclinic/actuator/prometheus"
         scrape_interval = "15s"
-        forward_to      = [prometheus.remote_write.monitoring_vm.receiver]
-      }
-
-      // [추가] 자기 노드에 배치된 kube-state-metrics의 8080 포트만 선택한다.
-      discovery.relabel "kube_state_metrics" {
-        targets = discovery.kubernetes.local_pods.targets
-
-        rule {
-          source_labels = [
-            "__meta_kubernetes_namespace",
-            "__meta_kubernetes_pod_label_app_kubernetes_io_name",
-            "__meta_kubernetes_pod_container_port_number",
-          ]
-          regex  = "monitoring;kube-state-metrics;8080"
-          action = "keep"
-        }
-      }
-
-      // [추가] HPA·Deployment·Pod·Node 상태를 관제 Prometheus로 보낸다.
-      prometheus.scrape "kube_state_metrics" {
-        targets         = discovery.relabel.kube_state_metrics.output
-        job_name        = "kube-state-metrics"
-        scrape_interval = "30s"
         forward_to      = [prometheus.remote_write.monitoring_vm.receiver]
       }

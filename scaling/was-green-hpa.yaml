@@ -1,13 +1,13 @@
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: was-cpu-hpa
+  name: was-green-cpu-hpa         # [변경] Green HPA
   namespace: petclinic
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: was
+    name: was-green                # [변경] 확장할 Green Deployment
   minReplicas: 2
   maxReplicas: 4
   metrics:
