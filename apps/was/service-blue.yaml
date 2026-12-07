@@ -1,0 +1,17 @@
+# ── 2. Service: Blue REST 파드에 접근하는 내부 주소 ───────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: was-blue                 # [변경] 같은 네임스페이스에서는 was-blue:9966으로 접근
+  namespace: petclinic
+
+spec:
+  type: ClusterIP                  # 클러스터 내부용 IP 제공. 외부 ALB는 Gateway·LBC가 구성
+  selector:
+    app: was-blue                   # [변경] 이 라벨을 가진 Blue 파드를 Service 대상으로 선택
+
+  ports:
+    - name: http                   # Service 포트의 이름
+      port: 9966                   # 클라이언트나 HTTPRoute가 참조하는 Service 포트
+      targetPort: http             # 파드의 이름 있는 http 포트, 즉 컨테이너 9966으로 전달
+      protocol: TCP
