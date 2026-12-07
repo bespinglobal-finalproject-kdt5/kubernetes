@@ -15,6 +15,14 @@ spec:
   listenerConfigurations:
     - protocolPort: "HTTPS:443"
       defaultCertificate: "arn:aws:acm:ap-northeast-2:723926525504:certificate/04ccd9ad-69d2-46cf-a0d6-544b2459e89d"
+# [추가] Internal ALB 요청 원문 로그를 서울 액세스 로그 S3 버킷(alb/)으로 적재  
+loadBalancerAttributes:
+      - key: access_logs.s3.enabled
+        value: "true"                                   # S3 액세스 로그 활성화
+      - key: access_logs.s3.bucket
+        value: "petclinic-prod-access-logs-723926525504" # ALB와 같은 서울 리전 버킷 필수
+      - key: access_logs.s3.prefix
+        value: "alb"
 ---
 # 2. HTTPS 443 리스너를 열고 위 ALB 설정을 참조
 apiVersion: gateway.networking.k8s.io/v1
