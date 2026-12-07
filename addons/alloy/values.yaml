@@ -117,18 +117,33 @@ alloy:
 
         rule {
           source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_label_app"]
-          regex         = "petclinic;was"
+          regex         = "petclinic;was(-blue|-green)?"
           action        = "keep"
         }
+
         rule {
           source_labels = ["__meta_kubernetes_pod_ip"]
           replacement   = "${1}:9966"
           target_label  = "__address__"
         }
+
         rule {
           source_labels = ["__meta_kubernetes_pod_name"]
           target_label  = "pod"
         }
+
+        // [추가] Grafana에서 Blue와 Green을 app 라벨로 구분한다.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          target_label  = "app"
+        }
+      }
+
+      prometheus.scrape "was_actuator" {
+        targets         = discovery.relabel.was_metrics.output
+        metrics_path    = "/petclinic/actuator/prometheus"
+        scrape_interval = "15s"
+        forward_to      = [prometheus.remote_write.monitoring_vm.receiver]
       }
 
       // 2-5. Spring Boot Actuator(/petclinic/actuator/prometheus) 스크랩 -> Prometheus
