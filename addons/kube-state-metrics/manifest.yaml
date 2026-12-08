@@ -18,6 +18,13 @@ rules:
   - apiGroups: [autoscaling]
     resources: [horizontalpodautoscalers]
     verbs: [list, watch]
+  # [추가] Gateway API의 HTTPRoute CRD와 리소스를 읽는다.
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -31,6 +38,37 @@ subjects:
   - kind: ServiceAccount
     name: kube-state-metrics
     namespace: monitoring
+---
+# [추가] HTTPRoute의 Service별 weight를 Prometheus 지표로 내보낸다.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: petclinic-httproute-metrics
+  namespace: monitoring
+data:
+  custom-resource-state.yaml: |
+    kind: CustomResourceStateMetrics
+    spec:
+      resources:
+        - groupVersionKind:
+            group: gateway.networking.k8s.io
+            version: v1
+            kind: HTTPRoute
+          metricNamePrefix: petclinic
+          labelsFromPath:
+            route_namespace: [metadata, namespace]
+            route: [metadata, name]
+          metrics:
+            - name: httproute_backend_weight
+              help: HTTPRoute backend weight for the first rule
+              each:
+                type: Gauge
+                gauge:
+                  # 현재 /petclinic/api는 첫 번째 규칙이다.
+                  path: [spec, rules, "0", backendRefs]
+                  labelsFromPath:
+                    app: [name]
+                  valueFrom: [weight]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -59,6 +97,12 @@ spec:
           args:
             - --resources=nodes,pods,deployments,horizontalpodautoscalers
             - --port=8080
+            # [추가] 기존 수집 리소스와 함께 HTTPRoute 설정을 읽는다.
+            - --custom-resource-state-config-file=/etc/ksm/custom-resource-state.yaml
+          volumeMounts:
+            - name: httproute-metrics
+              mountPath: /etc/ksm
+              readOnly: true
           ports:
             - name: http-metrics
               containerPort: 8080
@@ -73,3 +117,8 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+      # [추가] 위 ConfigMap의 custom-resource-state.yaml을 컨테이너에 제공한다.
+      volumes:
+        - name: httproute-metrics
+          configMap:
+            name: petclinic-httproute-metrics
