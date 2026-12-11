@@ -181,3 +181,16 @@ WAS Ready, Service endpoint, API 조회를 확인한다. 원하면 담당자가 
 
 - [AWS IRSA ServiceAccount 연결](https://docs.aws.amazon.com/eks/latest/userguide/associate-service-account-role.html)
 - [AWS JDBC IAM 플러그인](https://github.com/aws/aws-advanced-jdbc-wrapper/blob/main/docs/using-the-jdbc-driver/using-plugins/UsingTheIamAuthenticationPlugin.md)
+
+
+## 2026-12-11 운영 복구 후속 기록
+
+<!-- [변경] : 운영 이미지와 IAM 설정 불일치로 같은 장애가 재발하지 않도록 검증한 digest와 복구 범위를 기록한다. -->
+
+기존 Blue·Green 이미지는 software.amazon.jdbc.Driver가 없어 CrashLoopBackOff가 발생했다. 게시된 v6 이미지의 실제 JAR에서 aws-advanced-jdbc-wrapper 4.4.0, RDS/STS SDK 2.51.1, PostgreSQL 드라이버 42.7.14를 확인했다.
+
+검증한 이미지: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was@sha256:142d8a331024808758a57b2217277c6ea8099c8adddaf5227ae4496415c03fce.
+
+운영에서는 비활성 Green을 먼저 교체해 2/2 Ready를 확인한 뒤 Blue를 교체해 2/2 Ready를 확인했다. 이 후속 변경은 운영에 먼저 반영한 이미지와 GitOps 선언을 일치시키기 위한 것이다. 기본 deployment/was의 v6 태그는 이번 변경에서 건드리지 않았다.
+
+DR 복귀에서는 Azure 앱을 중단하고 양쪽 DB를 백업한 뒤 Azure에만 있던 owners.id=24 한 건을 AWS에 복귀했다. 복귀 직후 9개 테이블 일치와 시퀀스 7개를 검증했다. Terraform은 EKS·Proxy RDS 인바운드 규칙 두 개만 복원했으며 전체 apply는 하지 않았다. Azure 앱과 복제 구독은 중단 상태를 유지한다. 복제 재개·다음 DR 초기화·자동 Failback 구현은 별도 검토 대상이다. 앞 절의 미적용 안내는 변경 준비 당시 기록이며 이 후속 기록의 운영 복구 범위와 구분한다.

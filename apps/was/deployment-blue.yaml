@@ -59,7 +59,7 @@ spec:
       containers:
         - name: was                  # [유지] Blue·Green 공통 컨테이너 이름
           # GHCR 이미지의 digest를 고정해 같은 이미지 버전을 재현할 수 있게 함.
-          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was@sha256:2a1e66c26d104a47e52c42b7b77a89343c09cc262f53f637c6052081d3237e7a  # [고정] 운영 중인 이미지 digest
+          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was@sha256:142d8a331024808758a57b2217277c6ea8099c8adddaf5227ae4496415c03fce  # [변경] : IAM 드라이버·RDS/STS SDK를 확인한 v6 digest로 고정해 기동 오류를 방지한다.
           imagePullPolicy: IfNotPresent       # 해당 이미지가 노드에 없을 때 다운로드
 
           ports:
