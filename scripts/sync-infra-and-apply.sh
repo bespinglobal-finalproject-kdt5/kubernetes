@@ -45,7 +45,11 @@ SSM_KEYS = {
     "SEOUL_ALB_CERTIFICATE_ARN": "gateway/certificate-arn",
     "LBC_ROLE_ARN": "controllers/lbc-role-arn",
     "CA_ROLE_ARN": "controllers/ca-role-arn",
-    "RDS_ENDPOINT": "db/host",
+    # [변경] : 재구축된 Proxy·계정·Role을 SSM에서 읽어 RDS 직접 접속으로 되돌아가지 않게 한다.
+    "RDS_PROXY_ENDPOINT": "db/proxy-host",
+    "RDS_PROXY_USER": "db/proxy-user",
+    "WAS_PROXY_ROLE_ARN": "workloads/was-role-arn",
+    "AWS_REGION": "aws/region",
     "RDS_PORT": "db/port",
     "RDS_DB_NAME": "db/name",
 }
@@ -55,8 +59,12 @@ DB_FILE = Path("apps/was/db-config.yaml")
 GATEWAY_FILE = Path("networking/internal/gateway.yaml")
 LBC_FIELDS = (("clusterName",), ("vpcId",), ("serviceAccount", "annotations", ROLE))
 CA_FIELDS = (("autoDiscovery", "clusterName"), ("rbac", "serviceAccount", "annotations", ROLE))
-DB_FIELDS = (("data", DB_KEY),)
-FILES = (LBC_FILE, CA_FILE, DB_FILE, GATEWAY_FILE)
+# [변경] : IAM URL과 드라이버를 함께 동기화해 서로 다른 드라이버 설정이 섞이지 않게 한다.
+DB_FIELDS = (("data", DB_KEY), ("data", "SPRING_DATASOURCE_DRIVER_CLASS_NAME"))
+# [변경] : ServiceAccount의 Role ARN도 재구축된 인프라 값으로 갱신한다.
+SA_FILE = Path("apps/was/serviceaccount.yaml")
+SA_FIELDS = (("metadata", "annotations", ROLE),)
+FILES = (LBC_FILE, CA_FILE, DB_FILE, SA_FILE, GATEWAY_FILE)
 PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z_0-9]*)\}")
 
 
@@ -81,6 +89,9 @@ def get_parameters():
             raise ValueError(f"비어 있거나 잘못된 SSM 값: {path}")
         params[variable] = value
 
+    # [변경] : 다른 사용자·리전으로 잘못 연결되는 SSM 입력을 적용 전에 거부한다.
+    if params["RDS_PROXY_USER"] != "petclinic_app" or params["AWS_REGION"] != REGION:
+        raise ValueError("WAS Proxy 사용자 또는 리전이 검토된 설정과 다릅니다.")
     subnets = params["SUBNET_IDS"].split(",")
     if len(subnets) != 2 or len(set(subnets)) != 2 or not all(
         re.fullmatch(r"subnet-[0-9a-f]+", subnet) for subnet in subnets
@@ -115,6 +126,8 @@ def load_documents(files, parser):
 
     for path, expected in (
         (DB_FILE, [("v1", "ConfigMap", "was-db-config")]),
+        # [변경] : 템플릿이 다른 계정·namespace를 덮어쓰지 않도록 리소스 신원을 검증한다.
+        (SA_FILE, [("v1", "ServiceAccount", "was-proxy-iam")]),
         (GATEWAY_FILE, [
             ("gateway.k8s.aws/v1", "LoadBalancerConfiguration", "petclinic-internal-alb"),
             ("gateway.networking.k8s.io/v1", "Gateway", "petclinic-internal"),
@@ -155,7 +168,7 @@ def field_changes(current, desired, fields):
 
 
 def file_changes(desired):
-    # 네 경로의 기존 파일을 모두 읽고 검증한 뒤 변경 내용을 메모리에 준비한다.
+    # [변경] : ServiceAccount를 포함한 다섯 파일을 먼저 검증하고 변경할 필드만 메모리에 준비한다.
     for path in FILES:
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"기존 일반 YAML 파일이 필요합니다: {path}")
@@ -166,7 +179,8 @@ def file_changes(desired):
     documents = load_documents({path: data.decode("utf-8") for path, data in originals.items()}, parser)
     changes = {}
 
-    for path, fields in ((LBC_FILE, LBC_FIELDS), (CA_FILE, CA_FIELDS), (DB_FILE, DB_FIELDS)):
+    # [변경] : 기존 리소스 설정은 보존하고 새 ServiceAccount의 Role ARN도 선택적으로 갱신한다.
+    for path, fields in ((LBC_FILE, LBC_FIELDS), (CA_FILE, CA_FIELDS), (DB_FILE, DB_FIELDS), (SA_FILE, SA_FIELDS)):
         target = documents[path][0]
         updates = field_changes(target, desired[path][0], fields)
         for field, value in updates:
@@ -190,7 +204,7 @@ def file_changes(desired):
         replacements[path] = text.encode("utf-8")
         print(f"[파일 변경] {path} / {', '.join(fields)}", flush=True)
 
-    # 저장할 네 문서를 다시 파싱해 형식 검증을 마친 뒤에만 파일을 교체한다.
+    # [변경] : 다섯 파일 모두 저장 전 다시 파싱해 일부 파일만 잘못 저장되는 일을 막는다.
     load_documents(
         {path: replacements.get(path, originals[path]).decode("utf-8") for path in FILES},
         YAML(typ="safe"),
@@ -297,26 +311,45 @@ def gateway_change(desired):
     })]
 
 
-def database_changes(config):
+def database_changes(config, render_role):
+    # [변경] : IAM 계정·Role·드라이버가 준비되지 않은 상태의 URL 단독 변경을 차단한다.
+    # ServiceAccount·드라이버·전용 계정은 문서의 전환 절차로 먼저 함께 적용한다.
+    account = read_resource("serviceaccount/was-proxy-iam")
+    if account["metadata"].get("annotations", {}).get(ROLE) != render_role:
+        raise ValueError("먼저 WAS ServiceAccount의 IRSA Role을 전환 절차에 맞춰 적용하세요.")
+    # [변경] : 기본 WAS뿐 아니라 Blue·Green 배포도 전용 계정·IRSA 연결을 확인한다.
+    deployments = read_resource("deployments")["items"]
+    for item in deployments:
+        if item["metadata"]["name"] not in ("was", "was-blue", "was-green"):
+            continue
+        spec = item["spec"]["template"]["spec"]
+        env = {e["name"]: e for c in spec["containers"] if c["name"] == "was" for e in c.get("env", [])}
+        if (spec.get("serviceAccountName") != "was-proxy-iam" or
+                env.get("SPRING_DATASOURCE_USERNAME", {}).get("value") != "petclinic_app" or
+                env.get("SPRING_DATASOURCE_PASSWORD", {}).get("value") != ""):
+            raise ValueError("먼저 WAS의 IRSA·계정·비밀번호 참조를 전환 절차에 맞춰 적용하세요.")
     live = read_resource("configmap/was-db-config")
-    deployment = read_resource("deployment/was")
-    pod_metadata = deployment["spec"]["template"]["metadata"]
+    if live["data"].get("SPRING_DATASOURCE_DRIVER_CLASS_NAME") != "software.amazon.jdbc.Driver":
+        raise ValueError("먼저 IAM Wrapper 드라이버를 전환 절차에 맞춰 적용하세요.")
+    targets = [item for item in deployments if item["metadata"]["name"] in ("was", "was-blue", "was-green")]
+    if not targets:
+        raise ValueError("전환할 기존 WAS Deployment가 없습니다.")
     url = config["data"][DB_KEY]
     fingerprint = hashlib.sha256(url.encode("utf-8")).hexdigest()
     staged = live["metadata"].get("annotations", {}).get(DB_HASH)
-    deployed = pod_metadata.get("annotations", {}).get(DB_HASH)
     commands = []
     url_changed = live["data"].get(DB_KEY) != url
 
     if url_changed or staged == fingerprint:
-        containers = deployment["spec"]["template"]["spec"]["containers"]
-        env_vars = next((container.get("env", []) for container in containers if container["name"] == "was"), [])
-        reference = next(
-            (entry.get("valueFrom", {}).get("configMapKeyRef") for entry in env_vars if entry["name"] == DB_KEY),
-            None,
-        )
-        if not reference or reference.get("name") != "was-db-config" or reference.get("key") != DB_KEY:
-            raise ValueError("WAS의 JDBC 환경변수가 was-db-config의 대상 키를 참조해야 합니다.")
+        for deployment in targets:
+            containers = deployment["spec"]["template"]["spec"]["containers"]
+            env_vars = next((container.get("env", []) for container in containers if container["name"] == "was"), [])
+            reference = next(
+                (entry.get("valueFrom", {}).get("configMapKeyRef") for entry in env_vars if entry["name"] == DB_KEY),
+                None,
+            )
+            if not reference or reference.get("name") != "was-db-config" or reference.get("key") != DB_KEY:
+                raise ValueError("WAS의 JDBC 환경변수가 was-db-config의 대상 키를 참조해야 합니다.")
 
     if url_changed:
         print(f"[변경] configmap/was-db-config / {DB_KEY}", flush=True)
@@ -327,13 +360,19 @@ def database_changes(config):
             },
             "data": {DB_KEY: url},
         }))
-    # ConfigMap 반영 뒤 재시작 명령이 실패한 경우에도 다음 실행에서 이어간다.
-    if (url_changed or staged == fingerprint) and deployed != fingerprint:
-        print("[변경] deployment/was / 새 JDBC 주소로 Pod 교체", flush=True)
-        commands.append(patch("deployment/was", {
-            "spec": {"template": {"metadata": {"annotations": {DB_HASH: fingerprint}}}},
-        }))
-    return commands, bool(commands) or staged == fingerprint
+    # [변경] : 공유 ConfigMap을 읽는 Blue·Green도 교체해 이전 DB 호스트가 Pod 환경변수에 남지 않게 한다.
+    wait_targets = []
+    if url_changed or staged == fingerprint:
+        for deployment in targets:
+            name = deployment["metadata"]["name"]
+            deployed = deployment["spec"]["template"]["metadata"].get("annotations", {}).get(DB_HASH)
+            if deployed != fingerprint:
+                print(f"[변경] deployment/{name} / 새 JDBC 주소로 Pod 교체", flush=True)
+                commands.append(patch("deployment/" + name, {
+                    "spec": {"template": {"metadata": {"annotations": {DB_HASH: fingerprint}}}},
+                }))
+            wait_targets.append(name)
+    return commands, wait_targets
 
 
 def main():
@@ -359,7 +398,8 @@ def main():
         )
     ]
     gateway = gateway_change(docs[GATEWAY_FILE][0]["spec"])
-    database, wait_was = database_changes(docs[DB_FILE][0])
+    # [변경] : 최신 Role ARN을 검증 함수에 전달해 오래된 IRSA 설정에서의 적용을 거부한다.
+    database, wait_was = database_changes(docs[DB_FILE][0], docs[SA_FILE][0]["metadata"]["annotations"][ROLE])
     helm_commands = [command for command in helm_commands if command]
 
     # 변경 예정인 Kubernetes 패치는 모두 서버에서 먼저 검증한다.
@@ -378,8 +418,9 @@ def main():
         run(command, stdin=values)
     for command in gateway + database:
         run(command)
-    if wait_was:
-        run(KUBE + ["rollout", "status", "deployment/was", "--timeout=5m"])
+    # [변경] : 주소를 변경한 모든 WAS 배포의 rollout 완료를 확인한다.
+    for name in wait_was:
+        run(KUBE + ["rollout", "status", "deployment/" + name, "--timeout=5m"])
     print("[완료] SSM 변경분 확인 및 적용 종료")
 
 

@@ -24,8 +24,9 @@ spec:
         app: was-blue                  # [변경] Blue 파드 라벨. Deployment와 Service가 사용
 
     spec:
-      # 파드에 Kubernetes API용 서비스 계정 토큰을 자동으로 넣지 않음.
-      # 아래 Secret 참조나 이미지 다운로드는 이 토큰 없이도 동작함.
+      # [변경] : default 계정 대신 전용 IRSA 계정을 사용해 WAS가 기존 IAM Role을 맡도록 한다.
+      serviceAccountName: was-proxy-iam
+      # [변경] : 기본 API 토큰 비활성화는 유지하며 IRSA의 별도 STS 토큰 주입과 구분한다.
       automountServiceAccountToken: false
 
       imagePullSecrets:
@@ -80,7 +81,7 @@ spec:
               value: /petclinic/             # API와 Actuator 경로에 붙는 애플리케이션 기본 경로
 
             # ── RDS PostgreSQL 연결 ─────────────────────────
-            # RDS 엔드포인트의 5432 포트에서 petclinic DB에 직접 접속.
+            # [변경] : RDS 직접 접속 대신 Proxy에 IAM 토큰으로 접속해 관리자 계정 사용을 분리한다.
             # sslmode=require는 TLS 암호화를 요구하지만 서버 인증서와 호스트 이름은 검증하지 않음.
             - name: SPRING_DATASOURCE_URL
               valueFrom:
@@ -94,17 +95,17 @@ spec:
                   name: was-db-config
                   key: SPRING_DATASOURCE_DRIVER_CLASS_NAME
 
+            # [변경] : 업무 전용 petclinic_app으로 분리해 관리자·복제 계정과 독립적으로 접근을 제어한다.
             - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: was-rds-db     # petclinic에 준비된 DB 인증 Secret
-                  key: username              # Secret의 username 값을 환경변수로 주입
-
+              value: petclinic_app
+            # [변경] : IAM 플러그인이 토큰을 생성하므로 기존 was-rds-db 비밀번호를 주입하지 않는다.
             - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: was-rds-db
-                  key: password              # Secret의 password 값을 환경변수로 주입
+              value: ""                 # 기존 DB 비밀번호 Secret을 주입하지 않음
+            # [변경] : 토큰 서명과 IRSA 자격증명 요청에 서울 리전의 RDS·STS를 사용한다.
+            - name: AWS_REGION
+              value: ap-northeast-2
+            - name: AWS_STS_REGIONAL_ENDPOINTS
+              value: regional
 
             # ── DB 초기화와 스키마 ───────────────────────────
             - name: SPRING_SQL_INIT_MODE
