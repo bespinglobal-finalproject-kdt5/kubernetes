@@ -24,13 +24,16 @@ spec:
   # ex. 클러스터 전체 범위인 Namespace·ClusterRole는 허용X
   clusterResourceWhitelist: []
 
-  # 현재 apps/was의 세 종류만 허용한다. Pod·ReplicaSet은 Deployment가 관리한다.
+  # [변경] : WAS IRSA 계정도 GitOps로 배포할 수 있도록 기존 세 종류에 ServiceAccount를 추가한다.
   # Secret은 기존 것을 참조하며, 이 Application이 생성·관리하지 않는다.
   namespaceResourceWhitelist:
     - group: "" # 폴더명이 아니라 Kubernetes API 그룹
       kind: ConfigMap
     - group: ""
       kind: Service
+    # [변경] : 이 허용이 없으면 Argo CD가 신규 WAS ServiceAccount 배포를 거부한다.
+    - group: ""
+      kind: ServiceAccount
     - group: apps
       kind: Deployment
 

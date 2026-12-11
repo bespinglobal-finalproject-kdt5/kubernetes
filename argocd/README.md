@@ -18,11 +18,12 @@
 Git 반영만으로 이 설정 파일이 클러스터에 자동 적용되는 것은 아니다.
 Argo CD 자체의 Terraform·Helm 설치, AWS 인프라, 실제 WAS 이미지·namespace는 변경하지 않는다.
 
+<!-- [변경] : 새 WAS IRSA ServiceAccount를 배포할 수 있도록 허용 범위와 사전 적용 순서를 설명한다. -->
 ## 프로젝트의 권한 범위
 
 기존 UI 프로젝트의 권한을 복제했다고 가정하지 않는다. 이 AppProject 설정은 현재 WAS 관리에 필요한
-저장소 한 곳, 기존 EKS의 `petclinic` namespace, ConfigMap·Service·Deployment만 허용한다.
-기존 Secret 참조는 유지하며 Secret·HPA·네트워크·애드온을 새 관리 대상으로 추가하지 않는다.
+저장소 한 곳, 기존 EKS의 `petclinic` namespace, ConfigMap·Service·ServiceAccount·Deployment만 허용한다.
+이미지 다운로드 Secret ghcr-pull은 기존 것을 참조한다. DB 비밀번호 Secret은 더 이상 주입하지 않으며, WAS 전용 IRSA ServiceAccount만 추가한다. Secret·HPA·네트워크·애드온은 새 관리 대상으로 추가하지 않는다.
 추가 종류가 필요해지면 별도 검토 후 허용한다. AppProject 설정이 Kubernetes RBAC 권한을 부여하지는 않는다.
 
 ## 기존 설정과 비교 후 적용 — 아직 적용하지 않음
@@ -77,3 +78,8 @@ python3 scripts/check_manifests.py
 - [Argo CD AppProject](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
 - [자동 Sync 정책](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 - [Application 삭제와 리소스 보존](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/)
+
+
+## WAS Proxy IAM 전환
+
+[전환 절차](../docs/was-proxy-iam.md)를 먼저 확인한다. AppProject에 ServiceAccount 허용을 먼저 반영하고 이미지·Role·DB 권한을 준비한 뒤 apps/was를 Sync한다. DR 중에는 main 병합으로 자동 Sync가 발생하지 않도록 중단한다.
