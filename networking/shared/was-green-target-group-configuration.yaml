@@ -1,17 +1,21 @@
 apiVersion: gateway.k8s.aws/v1
 kind: TargetGroupConfiguration
 metadata:
-  name: was-green                 # [변경] Green TargetGroupConfiguration
+  name: was-green
   namespace: petclinic
 spec:
   targetReference:
     group: ""
     kind: Service
-    name: was-green                # [변경] Green Service
+    name: was-green
   defaultConfiguration:
     targetType: ip
     healthCheckConfig:
       healthCheckPath: /petclinic/actuator/health/readiness
       healthCheckProtocol: HTTP
+      healthCheckIntervalSeconds: 5
+      healthCheckTimeoutSeconds: 3
+      healthyThresholdCount: 2
+      unhealthyThresholdCount: 3
       matcher:
         httpCode: "200"

@@ -168,7 +168,7 @@ spec:
               cpu: 250m                     # 스케줄링 요청량 0.25 vCPU. CPU 사용률 기반 HPA의 분모
               memory: 768Mi                 # 노드에 파드를 배치할 때 사용하는 메모리 요청량
             limits:
-              cpu: '1'                      # CPU 사용 상한 1 vCPU
+              cpu: '2'                      # CPU 사용 상한 2 vCPU
               memory: 1536Mi                # 메모리 상한 1.5 GiB. 초과 시 OOMKilled가 발생할 수 있음
 
           # ── Kubernetes Probe: kubelet이 파드에 직접 요청 ──
@@ -176,7 +176,7 @@ spec:
             httpGet:
               path: /petclinic/actuator/health/liveness
               port: http                    # 컨테이너의 이름 있는 포트 http, 즉 9966
-            periodSeconds: 5                # 5초 간격으로 시작 상태 확인
+            periodSeconds: 2                # 2초 간격으로 시작 상태 확인
             failureThreshold: 60            # 연속 60번 실패하면 재시작. 기동 여유는 약 5분
                                             # 이 검사에 성공한 뒤 readiness와 liveness 검사 시작
 
@@ -184,7 +184,7 @@ spec:
             httpGet:
               path: /petclinic/actuator/health/readiness
               port: http
-            periodSeconds: 10               # 10초 주기로 요청 수신 가능 상태 검사
+            periodSeconds: 5               # 5초 주기로 요청 수신 가능 상태 검사
             timeoutSeconds: 3               # 응답이 3초 안에 오지 않으면 해당 검사 실패
                                             # 반복 실패하면 NotReady로 표시되어 일반 Service 대상에서 제외
 
