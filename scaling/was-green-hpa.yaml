@@ -9,7 +9,7 @@ spec:
     kind: Deployment
     name: was-green                # [변경] 확장할 Green Deployment
   minReplicas: 2
-  maxReplicas: 4
+  maxReplicas: 10
   metrics:
     - type: Resource
       resource:
