@@ -58,7 +58,7 @@ spec:
       containers:
         - name: was                  # [유지] Blue·Green 공통 컨테이너 이름
           # GHCR 이미지의 digest를 고정해 같은 이미지 버전을 재현할 수 있게 함.
-          image: docker pull ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was:v6  # [고정] 운영 중인 이미지 digest
+          image: ghcr.io/bespinglobal-finalproject-kdt5/petclinic-was:v6  # [고정] 운영 중인 이미지 digest
           imagePullPolicy: IfNotPresent       # 해당 이미지가 노드에 없을 때 다운로드
 
           ports:
