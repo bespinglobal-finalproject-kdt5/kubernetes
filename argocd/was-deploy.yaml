@@ -36,6 +36,8 @@ spec:
       kind: ServiceAccount
     - group: apps
       kind: Deployment
+    - group: gateway.networking.k8s.io # 추가된 부분
+      kind: HTTPRoute
 
 ---
 # 2. Application: 위 프로젝트의 허용 범위 안에서 WAS 배포 설정을 읽는다.

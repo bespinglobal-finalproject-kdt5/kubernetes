@@ -50,5 +50,9 @@ spec:
         type: PathPrefix
         value: /petclinic/api
     backendRefs:
-    - name: was
-      port: 9966
+      - name: was-green                # green 타깃 등록 및 헬스 체크
+        port: 9966
+        weight: 0
+      - name: was-blue                 # Blue 타깃 등록 및 헬스 체크
+        port: 9966
+        weight: 100

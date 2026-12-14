@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: petclinic-was-routing
+  namespace: argocd
+spec:
+  project: petclinic
+  source:
+    repoURL: https://github.com/bespinglobal-finalproject-kdt5/kubernetes.git
+    targetRevision: main
+    path: networking/routing
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: petclinic
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
