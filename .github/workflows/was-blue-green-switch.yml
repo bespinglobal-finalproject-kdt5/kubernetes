@@ -1,0 +1,57 @@
+name: WAS 이미지 변경 후 트래픽 전환 PR 생성
+on:
+  # 이미지 PR이 Kubernetes main에 병합되면 자동으로 시작한다.
+  push:
+    branches: [main]
+    paths:
+      - apps/was/deployment-blue.yaml
+      - apps/was/deployment-green.yaml
+permissions:
+  contents: read
+# 다음 이미지 변경이 도착하면 이전 실행을 취소한다. 이미 열린 PR은 별도 검토한다.
+concurrency:
+  group: was-blue-green-switch
+  cancel-in-progress: true
+jobs:
+  propose:
+    # 실제 EKS 준비 상태는 이 PR을 승인할 때 확인한다.
+    runs-on: ubuntu-24.04
+    environment: was-blue-green-switch
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 검사 도구 준비
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bg"
+          "$RUNNER_TEMP/bg/bin/pip" install PyYAML==6.0.2
+      - name: 이미지 변경 커밋에서 전환 PR 생성
+        env:
+          BASE: ${{ github.event.before }}
+          GH_TOKEN: ${{ secrets.WAS_BLUE_GREEN_SWITCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          latest() { gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha; }
+          # 이미지 PR 뒤에 다른 변경이 들어왔다면 중단한다.
+          test "$(latest)" = "$GITHUB_SHA"
+          py="$RUNNER_TEMP/bg/bin/python"
+          plan=$("$py" scripts/was_bluegreen.py prepare "$BASE" "$GITHUB_SHA")
+          read -r target expected live <<< "$plan"
+          "$py" scripts/was_bluegreen.py promote "$BASE" "$GITHUB_SHA"
+          git diff --check
+          branch="promote/was-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # 두 비중을 수정한 Gateway 파일만 전환 커밋에 넣는다.
+          git add -- networking/internal/gateway.yaml
+          git commit -m "WAS $target 트래픽 전환"
+          "$py" scripts/was_bluegreen.py check "$GITHUB_SHA" HEAD
+          test "$(latest)" = "$GITHUB_SHA"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "$branch"
+          # 여기서는 PR만 연다. 운영 트래픽은 승인과 병합 후 바뀐다.
+          gh pr create --base main --head "$branch" \
+            --title "WAS $live → $target 트래픽 전환" \
+            --body "기준 커밋 $GITHUB_SHA / 대상 $target / 이미지 $expected. EKS 준비 상태 미확인. 병합 직전 최신 main, 실제 이미지, Ready, ALB 대상 상태를 확인하세요."

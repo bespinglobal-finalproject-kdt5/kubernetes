@@ -9,8 +9,7 @@ spec:
     repoURL: https://github.com/bespinglobal-finalproject-kdt5/kubernetes.git
     targetRevision: main
     path: networking/internal
-    directory:
-      include: 'gateway.yaml'
+    kustomize: {}
   destination:
     server: https://kubernetes.default.svc
     namespace: petclinic
