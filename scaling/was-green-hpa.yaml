@@ -9,14 +9,14 @@ spec:
     kind: Deployment
     name: was-green                # [변경] 확장할 Green Deployment
   minReplicas: 2
-  maxReplicas: 10
+  maxReplicas: 30
   metrics:
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 45
+          averageUtilization: 50
   behavior:
     scaleUp:
       tolerance: "0"
