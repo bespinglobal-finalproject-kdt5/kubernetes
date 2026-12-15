@@ -10,11 +10,14 @@ spec:
     name: was-blue
   defaultConfiguration:
     targetType: ip
+    targetGroupAttributes:
+      - key: slow_start.duration_seconds
+        value: "30"
     healthCheckConfig:
       healthCheckPath: /petclinic/actuator/health/readiness
       healthCheckProtocol: HTTP
-      healthCheckIntervalSeconds: 5
-      healthCheckTimeoutSeconds: 3
+      healthCheckInterval: 5
+      healthCheckTimeout: 3
       healthyThresholdCount: 2
       unhealthyThresholdCount: 3
       matcher:
