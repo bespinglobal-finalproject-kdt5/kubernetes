@@ -11,7 +11,7 @@ data:
   SPRING_DATASOURCE_URL: "jdbc:aws-wrapper:postgresql://db-proxy.proxy-ctxvni2x7reb.ap-northeast-2.rds.amazonaws.com:5432/petclinic?sslmode=require&wrapperPlugins=iam&iamRegion=ap-northeast-2"
   # [변경] : 일반 PostgreSQL 드라이버를 감싸는 IAM 지원 Wrapper 드라이버로 연결한다.
   SPRING_DATASOURCE_DRIVER_CLASS_NAME: "software.amazon.jdbc.Driver"
-  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "10"
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "20"
   SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
   SPRING_SQL_INIT_PLATFORM: "postgres"
   SPRING_SQL_INIT_MODE: "never"
