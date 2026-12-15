@@ -22,13 +22,22 @@ jobs:
         uses: actions/checkout@v6 # 이미 만들어진 GitHubAction을 가져와서 실행하는 키
                                   # 검사할 저장소 파일을 Runner의 작업 폴더에 준비
         with:
-          persist-credentials: true # 코드를 가져온 뒤 Git 인증 정보를 후속 단계가 재사용할 수 
+          fetch-depth: 0 # PR 기준 커밋과 병합 결과를 비교하기 위해 전체 이력을 가져온다.
+          persist-credentials: true # 코드를 가져온 뒤 Git 인증 정보를 후속 단계가 재사용할 수 있도록 유지한다. (GitHub Actions가 자동으로 설정)
 
       # 2.YAML을 읽을 도구 설치
       - name: Install YAML parser
         run: |
           python3 -m venv "$RUNNER_TEMP/yaml-check"
           "$RUNNER_TEMP/yaml-check/bin/python" -m pip install PyYAML==6.0.2
+
+      # 추가: WAS 운영 이미지와 트래픽 변경 검사
+      # PR 병합 전 운영 이미지 변경과 이미지·비중 동시 변경을 차단
+      - name: 운영 이미지와 트래픽 변경 검사
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          "$RUNNER_TEMP/yaml-check/bin/python" scripts/was_bluegreen.py check "$BASE" "$GITHUB_SHA"
 
       # 3. 같은 파이썬으로 검사 시작
       - name: Check manifests and Helm values

@@ -61,10 +61,12 @@ spec:
   project: petclinic # [AppProject 이름] 이 파일 위쪽의 프로젝트와 연결
 
   source:
-    # WAS 소스 코드나 GHCR이 아니라 배포 YAML이 있는 Git 저장소
     repoURL: https://github.com/bespinglobal-finalproject-kdt5/kubernetes.git
-    targetRevision: main # [추적 브랜치]
-    path: apps/was # [관리 폴더] Deployment·Service·ConfigMap
+    targetRevision: main
+    path: apps/was
+    directory:
+      # 기존 was와 DB 설정은 제외하고 두 색상의 Deployment와 Service만 읽는다.
+      include: '{deployment-blue.yaml,deployment-green.yaml,service-blue.yaml,service-green.yaml}'
 
   destination:
     server: https://kubernetes.default.svc # [배포 클러스터] 동일 EKS

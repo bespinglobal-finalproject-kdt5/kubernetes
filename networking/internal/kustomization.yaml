@@ -1,0 +1,35 @@
+# 이 파일은 Argo CD에 전달할 YAML을 만드는 방법을 적은 설정이다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+metadata:
+  name: was-routing  # 이 설정의 이름이다. 기존 Gateway 이름은 바뀌지 않는다.
+
+# 1. 같은 폴더의 gateway.yaml을 읽는다. 원본 파일은 그대로 둔다.
+# 원본에는 ALB 설정, Gateway, HTTPRoute가 하나씩 들어 있다.
+resources:
+  - gateway.yaml
+
+# 2. 아래 두 규칙을 순서대로 적용한다.
+# 각 patch의 |- 아래에 들여쓴 내용이 하나의 규칙이다.
+patches:
+  # 첫 번째 규칙은 EKS 담당자가 관리하는 ALB 설정을 찾는다.
+  - patch: |-
+      apiVersion: gateway.k8s.aws/v1
+      kind: LoadBalancerConfiguration  # 찾을 리소스 종류
+      metadata:
+        name: petclinic-internal-alb  # 원본에 적힌 ALB 설정 이름
+        namespace: petclinic          # 이 설정이 속한 공간
+      $patch: delete  # Argo CD에 넘길 목록에서만 뺀다. 실제 ALB는 삭제하지 않는다.
+
+  # 두 번째 규칙은 HTTPS 443 요청을 받는 Gateway 설정을 찾는다.
+  - patch: |-
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: Gateway  # HTTPRoute와 이름은 같아도 종류가 달라서 구분된다.
+      metadata:
+        name: petclinic-internal
+        namespace: petclinic
+      $patch: delete  # 결과에서 Gateway 설정을 뺀다. 운영 중인 HTTPS 입구는 유지된다.
+
+# 3. 현재 원본의 세 항목 중 HTTPRoute만 남는다.
+# HTTPRoute에는 위 두 규칙이 적용되지 않아 Blue와 Green의 비중이 그대로 전달된다.
+# 아래 설명의 Prune은 Argo CD에서 실제 리소스를 삭제하는 별도 기능이다.
