@@ -37,6 +37,16 @@ spec:
     - group: apps
       kind: Deployment
 
+    # Argo CD가 세 리소스를 모두 관리
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+
+    - group: gateway.k8s.aws
+      kind: LoadBalancerConfiguration
+
 ---
 # 2. Application: 위 프로젝트의 허용 범위 안에서 WAS 배포 설정을 읽는다.
 # 기존 petclinic-was 이름을 유지하므로 삭제하거나 새 이름으로 만들지 않는다.
